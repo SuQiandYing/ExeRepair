@@ -92,6 +92,8 @@ class PEImage:
         subsystem = struct.unpack_from("<H", view, optional_offset + 0x44)[0]
         if not section_alignment or not file_alignment or not size_of_image:
             raise EnigmaFormatError("invalid PE alignment or image size")
+        if file_alignment & (file_alignment - 1) or file_alignment > 0x10000:
+            raise EnigmaFormatError("invalid FileAlignment")
         if size_of_headers > len(view):
             raise EnigmaFormatError("PE headers extend beyond the file")
 
@@ -115,6 +117,9 @@ class PEImage:
                 )
             )
 
+        nonempty_rvas = [section.virtual_address for section in sections if section.virtual_size or section.raw_size]
+        if len(nonempty_rvas) != len(set(nonempty_rvas)):
+            raise EnigmaFormatError("duplicate section RVA")
         return cls(
             machine=machine,
             bitness=bitness,
@@ -131,23 +136,25 @@ class PEImage:
         )
 
     def rva_to_offset(self, rva: int) -> int:
-        if rva < self.size_of_headers:
+        if 0 <= rva < self.size_of_headers:
             return rva
         # Protector containers may have raw padding which overlaps a later
         # section's RVA range. The most specific (latest-starting) section
         # must win, matching the actual loader rather than the first span.
-        for section in sorted(self.sections, key=lambda s: s.virtual_address, reverse=True):
-            if section.virtual_address <= rva < section.virtual_address + section.raw_size:
-                offset = section.raw_offset + rva - section.virtual_address
-                if offset < self.file_size:
-                    return offset
+        section = self.section_for_rva(rva)
+        if rva - section.virtual_address < section.raw_size:
+            offset = section.raw_offset + rva - section.virtual_address
+            if offset < self.file_size:
+                return offset
         raise EnigmaFormatError(f"RVA 0x{rva:08X} has no file-backed byte")
 
     def section_for_rva(self, rva: int) -> Section:
         for section in sorted(self.sections, key=lambda s: s.virtual_address, reverse=True):
             span = max(section.virtual_size, section.raw_size)
-            if section.virtual_address <= rva < section.virtual_address + span:
-                return section
+            if span and section.virtual_address <= rva:
+                if rva < section.virtual_address + span:
+                    return section
+                break
         raise EnigmaFormatError(f"RVA 0x{rva:08X} is outside every section")
 
 

@@ -31,6 +31,43 @@ class EnigmaLayout:
     """Serialized Loader copy ranges needed to materialize the context."""
 
     copies: tuple[tuple[int, int], ...]
+    data: int | None = None
+    relocations: int | None = None
+    entry: int | None = None
+    tls: int | None = None
+    machine_suffix: int | None = None
+    trampoline: int | None = None
+    entry_cipher: dict[str, int] | None = None
+
+    def __post_init__(self) -> None:
+        if not self.copies or any(destination < 0 or size < 0 for destination, size in self.copies):
+            raise EnigmaFormatError("empty or negative Loader copy range")
+        for name in ("data", "relocations", "entry", "tls", "machine_suffix", "trampoline"):
+            value = getattr(self, name)
+            if value is not None and (not isinstance(value, int) or value < 0):
+                raise EnigmaFormatError(f"invalid Loader layout field {name}")
+
+    @property
+    def complete(self) -> bool:
+        return all(getattr(self, name) is not None for name in (
+            "data", "relocations", "entry", "tls", "machine_suffix", "trampoline"
+        ))
+
+    @classmethod
+    def from_dict(cls, value: dict) -> "EnigmaLayout":
+        if not isinstance(value, dict):
+            raise EnigmaFormatError("Loader layout must be a JSON object")
+        return cls(
+            copies=tuple((int(destination), int(size)) for destination, size in value["copies"]),
+            **{name: value.get(name) for name in (
+                "data", "relocations", "entry", "tls", "machine_suffix", "trampoline", "entry_cipher"
+            )},
+        )
+
+    def to_dict(self) -> dict:
+        return {"copies": self.copies, **{name: getattr(self, name) for name in (
+            "data", "relocations", "entry", "tls", "machine_suffix", "trampoline", "entry_cipher"
+        )}}
 
     @property
     def context_size(self) -> int:
@@ -231,14 +268,10 @@ def parse_configuration(
     if at + 4 > len(plain):
         raise EnigmaFormatError("metadata record count is truncated")
     records20 = struct.unpack_from("<I", plain, at)[0]
-    if records20 > 0x10000:
-        raise EnigmaFormatError("invalid 20-byte record count")
     at += 4 + records20 * 20
     if at + 4 > len(plain):
         raise EnigmaFormatError("metadata pair count is truncated")
     pairs = struct.unpack_from("<I", plain, at)[0]
-    if pairs > 0x10000:
-        raise EnigmaFormatError("invalid pair count")
     at += 4 + pairs * 8
     if at > len(plain):
         raise EnigmaFormatError("metadata serialized tables are truncated")
@@ -261,6 +294,12 @@ def parse_configuration(
         context = bytes(context_buffer)
         if resolved_layout is None:
             resolved_layout = EnigmaLayout(tuple(copies))
+        suffix = resolved_layout.machine_suffix
+        if suffix is not None:
+            if suffix >= len(context):
+                raise EnigmaFormatError("machine suffix outside Loader context")
+            if context[suffix]:
+                raise EnigmaFormatError("machine-dependent section key suffix is not supported")
     else:
         # Unknown Loader layouts may leave a fixed serialized tail. Preserve
         # the descriptors while withholding a guessed context projection.
@@ -445,7 +484,7 @@ class _Cursor:
 
     def name(self, idea) -> str:
         size = self.word()
-        if not 1 <= size < 0x8000:
+        if size == 0:
             raise EnigmaFormatError("invalid import name length")
         plain = idea.decrypt(self.read(size))
         if not all(32 <= value < 127 for value in plain):
@@ -453,10 +492,17 @@ class _Cursor:
         return plain.decode("ascii")
 
 
-def parse_import_records(plain: bytes, key: bytes, flag_size: int) -> tuple[ImportRecord, ...]:
+def parse_import_records(
+    plain: bytes,
+    key: bytes,
+    flag_size: int,
+    *,
+    bitness: int = 32,
+    resolve: Callable[[tuple[int, ...]], Iterable[int]] | None = None,
+) -> tuple[ImportRecord, ...]:
     from .enigma_common import Idea
 
-    if len(key) != 16 or flag_size not in (1, 4):
+    if len(key) != 16 or flag_size not in (1, 4) or bitness not in (32, 64):
         raise ValueError("invalid import record key or flag width")
     idea = Idea(key)
     cursor = _Cursor(bytes(plain))
@@ -476,22 +522,28 @@ def parse_import_records(plain: bytes, key: bytes, flag_size: int) -> tuple[Impo
             name = cursor.name(idea)
             ordinal = None
         else:
-            ordinal = cursor.dword() & 0x7FFFFFFF
+            ordinal = int.from_bytes(cursor.read(bitness // 8), "little") & ((1 << (bitness - 1)) - 1)
             if ordinal > 0xFFFF:
                 raise EnigmaFormatError("invalid import ordinal")
             name = None
         references = cursor.word()
         if references == 0:
             raise EnigmaFormatError("API record has no references")
+        rvas = []
         for _ in range(references):
             first = cursor.dword()
             iat_rva = cursor.dword()
-            if first != 0 or iat_rva == 0 or iat_rva % 4 or iat_rva in slots:
+            if first != 0:
+                raise EnigmaFormatError("unsupported import reference prefix")
+            rvas.append(iat_rva)
+        resolved = tuple(resolve(tuple(rvas))) if resolve is not None else tuple(rvas)
+        if not resolved:
+            raise EnigmaFormatError("API record has no resolved IAT slots")
+        for iat_rva in resolved:
+            if iat_rva == 0 or iat_rva % (bitness // 8) or iat_rva in slots:
                 raise EnigmaFormatError("invalid or duplicate IAT slot")
             slots.add(iat_rva)
             symbols.append(ImportRecord(dll, name, ordinal, iat_rva))
-        if len(symbols) > 65536:
-            raise EnigmaFormatError("too many import slots")
     if cursor.at != len(cursor.data) or not symbols:
         raise EnigmaFormatError("incomplete import record consumption")
     return tuple(symbols)

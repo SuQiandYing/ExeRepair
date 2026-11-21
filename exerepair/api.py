@@ -11,7 +11,9 @@ from .application import (
     EnigmaInspection,
     EnigmaRecoveryResult,
     EnigmaService,
+    EnigmaNativeCode,
 )
+from .formats.enigma_unpack import EnigmaLayout
 from .formats import EnigmaFormatError
 from .domain.errors import (
     ErrorCode,
@@ -49,6 +51,8 @@ __all__ = [
     "EnigmaInspection",
     "EnigmaRecoveryResult",
     "EnigmaService",
+    "EnigmaNativeCode",
+    "EnigmaLayout",
     "RepairService",
     "load_disc_profile",
     "DiscCheckProfile",

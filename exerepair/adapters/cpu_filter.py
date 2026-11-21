@@ -265,3 +265,20 @@ def scan(prefix, cipher, start, count, max_output):
         if valid_prefix(clear, max_output):
             flags[n] = 1
     return flags
+
+
+@njit(parallel=True)
+def scan_crc(prefix, cipher, start, count, expected_crc):
+    flags = np.zeros(count, dtype=np.uint8)
+    for n in prange(count):
+        key = np.empty(32, dtype=np.uint8)
+        key[:16] = prefix
+        key[16:] = md5_u32(start + n)
+        clear = rc4(cipher, key)
+        value = 0xFFFFFFFF
+        for byte in clear:
+            value ^= int(byte)
+            for _ in range(8):
+                value = (value >> 1) ^ (0xEDB88320 if value & 1 else 0)
+        flags[n] = (value ^ 0xFFFFFFFF) == expected_crc
+    return flags

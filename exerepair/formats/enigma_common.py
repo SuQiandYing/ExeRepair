@@ -13,7 +13,8 @@ import zlib
 
 from .enigma import EnigmaFormatError
 
-MAX_EXPANDED = 256 * 1024 * 1024
+# EVB lengths are serialized as unsigned 64-bit values.
+MAX_EXPANDED = (1 << 64) - 1
 UINT32_MASK = 0xFFFFFFFF
 
 

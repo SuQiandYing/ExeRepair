@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import sys
 
@@ -13,16 +14,23 @@ from .domain.errors import OperationError
 from .domain.models import PatchMode
 from .domain.recovery import DiscCheckProfile, NativeCallProfile
 from .launcher import launch_from_folder
+from .adapters.enigma_output import publish_files, write_new_file
+from .formats.enigma_unpack import EnigmaLayout
 
 
 def _path_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("executable", nargs="?", type=Path, help="目标 EXE 路径")
+    parser.add_argument("rva", nargs="?", help="devirt 模式的十六进制 VM 入口 RVA")
     parser.add_argument("-i", "--inspect", action="store_true", help="仅显示信息，不写出副本")
     parser.add_argument("-o", "--output", type=Path, help="输出路径")
     parser.add_argument("--gui", action="store_true", help="打开图形界面")
     parser.add_argument("--enigma", action="store_true", help="使用静态 Enigma 配置/节/EVB 恢复流程")
-    parser.add_argument("--enigma-metadata-rva", type=lambda value: int(value, 0), help="Enigma 元数据 RVA（静态恢复必填）")
+    parser.add_argument("--enigma-metadata-rva", type=lambda value: int(value, 0), help="手动指定 Enigma 元数据 RVA；省略时静态分析入口")
     parser.add_argument("--enigma-salt", type=lambda value: int(value, 0), help="已知 Enigma 32 位 section salt")
+    parser.add_argument("--mode", choices=("unpack", "runtime", "scan", "devirt"), help="Enigma 静态操作；指定后自动启用 --enigma")
+    parser.add_argument("--enigma-layout", type=Path, help="外部 Loader 布局 JSON（copies 及可选重建字段）")
+    parser.add_argument("--enigma-loader", type=Path, help="已解密的 RVA 映射 Loader DLL")
+    parser.add_argument("--mod", choices=("cuda", "wgpu", "cpu"), dest="enigma_backend", help="Enigma 原生搜索后端，与 --backend 二选一")
     parser.add_argument("--force", action="store_true", help="允许替换不同的现有输出")
     parser.add_argument(
         "--run",
@@ -61,7 +69,7 @@ def _recovery_options(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--work-dir", type=Path, help="恢复缓存与隔离探测目录")
     parser.add_argument("--aplib-dll", type=Path, help="覆盖内置压缩器 DLL")
-    parser.add_argument("--backend", choices=("auto", "opencl", "cpu"), default="auto")
+    parser.add_argument("--backend", choices=("auto", "opencl", "cpu", "cuda", "wgpu"), default="auto")
     parser.add_argument("--search-start", type=lambda value: int(value, 0), default=0)
     parser.add_argument("--search-count", type=lambda value: int(value, 0), default=1 << 32)
 
@@ -93,11 +101,55 @@ def _print_program(program) -> None:
 
 
 def _enigma_command(target: Path, args) -> int:
-    if args.run or args.gui or args.recovery_manifest is not None:
-        raise ValueError("--enigma 不能与 --run、--gui 或 --recovery-manifest 一起使用")
+    if args.run or args.gui or args.recovery_manifest is not None or args.force:
+        raise ValueError("--enigma 不能与 --run、--gui、--recovery-manifest 或 --force 一起使用")
+    if args.wait or args.timeout is not None or args.launch_args:
+        raise ValueError("启动参数不能与 Enigma 静态操作一起使用")
+    mode = args.mode or "unpack"
+    if args.enigma_backend is not None and args.backend != "auto":
+        raise ValueError("--mod 与 --backend 只能指定一个")
+    if mode != "unpack" and (args.enigma_backend is not None or args.backend != "auto" or args.enigma_salt is not None
+                              or args.enigma_metadata_rva is not None or args.enigma_layout is not None or args.enigma_loader is not None
+                              or args.search_start != 0 or args.search_count != 1 << 32 or args.inspect):
+        raise ValueError("配置、检查和搜索参数仅支持 Enigma unpack 模式")
+    if mode != "devirt" and args.rva is not None:
+        raise ValueError("只有 devirt 模式接受 VM 入口 RVA")
+    rva = None
+    if mode == "devirt":
+        if args.rva is None:
+            raise ValueError("devirt 模式需要十六进制 VM 入口 RVA")
+        rva = int(args.rva, 16)
+        if not 0 <= rva < 1 << 32:
+            raise ValueError("VM 入口 RVA 超出 32 位范围")
     service = EnigmaService()
+    if mode == "runtime":
+        runtime = service.extract_runtime(target)
+        if args.output is None:
+            publish_files(target.absolute().with_name("unpack"), [(Path("runtime.dll"), runtime)])
+            output = target.absolute().with_name("unpack") / "runtime.dll"
+        else:
+            output = args.output
+            write_new_file(output, runtime)
+        print(f"Runtime: {output}", file=sys.stderr)
+        return 0
+    if mode == "scan":
+        output = "".join(f"0x{entry:08x}\n" for entry in service.scan(target))
+        if args.output is not None:
+            write_new_file(args.output, output.encode("utf-8"))
+        else:
+            sys.stdout.write(output)
+        return 0
+    if mode == "devirt":
+        code = service.devirtualize(target, rva, output=args.output)
+        if args.output is None:
+            sys.stdout.write(code.assembly)
+        print(f"{code.architecture}: {len(code.code)} bytes, code RVA=0x{code.rva:x}", file=sys.stderr)
+        return 0
+    layout = EnigmaLayout.from_dict(json.loads(args.enigma_layout.read_text(encoding="utf-8-sig"))) if args.enigma_layout is not None else None
+    loader = args.enigma_loader.read_bytes() if args.enigma_loader is not None else None
+    configuration_options = {"metadata_rva": args.enigma_metadata_rva, "loader": loader, "layout": layout}
     if args.inspect:
-        inspection = service.inspect(target, metadata_rva=args.enigma_metadata_rva)
+        inspection = service.inspect(target, **configuration_options)
         print(f"PE 位数: {inspection.bitness}")
         print(f"映像基址: 0x{inspection.image_base:x}")
         print(f"入口 RVA: 0x{inspection.entry_rva:x}")
@@ -108,23 +160,23 @@ def _enigma_command(target: Path, args) -> int:
             print(f"描述符数量: {len(inspection.configuration.descriptors)}")
             print(f"Loader 上下文: {'已提供' if inspection.configuration.context is not None else '未提供'}")
         return 0
-    if args.enigma_metadata_rva is None:
-        raise ValueError("静态 Enigma 恢复需要 --enigma-metadata-rva；RVA 必须来自独立入口分析")
-    output = args.output or target.with_name(f"{target.stem}_enigma")
+    output = args.output or target.with_name("unpack")
     result = service.recover(
         target,
-        metadata_rva=args.enigma_metadata_rva,
+        **configuration_options,
         salt=args.enigma_salt,
-        backend=args.backend,
+        backend=args.enigma_backend or args.backend,
         search_start=args.search_start,
         search_count=args.search_count,
         output_directory=output,
-        progress=lambda message: print(message, flush=True),
+        progress=lambda message: print(message, file=sys.stderr, flush=True),
     )
     print(f"section salt: {'已恢复' if result.salt is not None else '未加密'}")
     print(f"恢复节: {len(result.recovered_sections)}")
     print(f"EVB 文件: {len(result.evb_files)}")
     print(f"输出目录: {result.output_directory}")
+    if result.output_executable is not None:
+        print(f"重建 EXE: {result.output_executable}")
     return 0
 
 
@@ -183,17 +235,23 @@ def _inspect_or_repair(target: Path, args) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
-    if args.enigma:
+    args = parser.parse_intermixed_args(argv)
+    if args.enigma or args.mode is not None:
         if args.disc_profile is not None:
             parser.error("--disc-profile 不能与 --enigma 一起使用")
         if args.executable is None:
             parser.error("--enigma 必须提供目标 EXE")
         try:
             return _enigma_command(args.executable, args)
+        except BrokenPipeError:
+            return 0
         except (OSError, ValueError, KeyError, TypeError) as failure:
             print(f"exerepair: {failure}", file=sys.stderr)
             return 2
+    if args.rva is not None or args.enigma_metadata_rva is not None or args.enigma_salt is not None or args.enigma_layout is not None or args.enigma_loader is not None or args.enigma_backend is not None:
+        parser.error("Enigma 专用参数需要 --enigma 或 --mode")
+    if args.backend in ("cuda", "wgpu"):
+        parser.error("CUDA/WGPU 后端需要 --enigma 或 --mode")
     if args.run:
         if args.executable is None:
             parser.error("--run 必须提供目标 EXE")

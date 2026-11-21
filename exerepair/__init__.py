@@ -13,7 +13,9 @@ from .application import (
     EnigmaInspection,
     EnigmaRecoveryResult,
     EnigmaService,
+    EnigmaNativeCode,
 )
+from .formats.enigma_unpack import EnigmaLayout
 from .crypto import RandomV1, crc32, xor_in_place
 from .formats import EnigmaFormatError
 from .domain.models import ContainerFlags, PatchRecord
@@ -43,6 +45,8 @@ __all__ = [
     "EnigmaInspection",
     "EnigmaRecoveryResult",
     "EnigmaService",
+    "EnigmaNativeCode",
+    "EnigmaLayout",
     "crc32",
     "xor_in_place",
 ]

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=70.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -13,8 +13,11 @@ authors = [{ name = "ExeRepair contributors" }]
 dependencies = ["tkinterdnd2"]
 
 [project.optional-dependencies]
-recovery = ["frida", "psutil", "numpy", "numba"]
-dev = ["pytest", "ruff"]
+recovery = ["frida", "psutil", "numpy", "numba", "capstone>=5,<6"]
+analysis = ["capstone>=5,<6"]
+cuda = ["numpy>=2", "cupy-cuda12x>=13", "nvidia-cuda-nvrtc-cu12>=12", "nvidia-cuda-runtime-cu12>=12"]
+wgpu = ["numpy", "wgpu>=0.33,<0.34"]
+dev = ["pytest", "ruff", "capstone>=5,<6"]
 verification = ["unicorn"]
 
 [project.scripts]

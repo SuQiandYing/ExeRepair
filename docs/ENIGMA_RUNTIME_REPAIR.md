@@ -2,13 +2,15 @@
 
 ExeRepair 提供独立的 Enigma 配置解析、加密 section 恢复、section salt 搜索和 EVB 文件提取流程。该流程读取输入副本，不启动目标程序，也不把 section salt、密钥前缀或其他派生值写入日志、清单和输出目录。
 
+自动入口分析、配置投影、PE 重建和运行库检查由项目内模块直接处理。接口和当前支持边界见 [Enigma 静态分析](ENIGMA_STATIC_ENGINE.md)。本文保留手动元数据接口的使用方法。
+
 ## 功能组成
 
 | 模块 | 职责 |
 | --- | --- |
 | `exerepair/formats/enigma_common.py` | 有界 LZ 解压、LZ 前缀筛选、E8/E9/FF25 分支恢复、RC4、section key、IDEA CBC 和 CRC32 |
 | `exerepair/formats/enigma_unpack.py` | 元数据解密、描述符解析、entry patch、section 解密、CRC/LZ 校验、import record 和安全 section 恢复 |
-| `exerepair/adapters/enigma_search.py` | OpenCL、Numba CPU 和有界精确候选筛选，统一执行完整 section 校验 |
+| `exerepair/adapters/enigma_search.py` | CUDA、WGPU、OpenCL、Numba CPU 和有界精确候选筛选，统一执行完整 section 校验 |
 | `exerepair/formats/evb.py` | EVB v1/v3 目录定位、路径检查、明文/压缩文件恢复 |
 | `exerepair/application/enigma.py` | `EnigmaService` 检查、恢复、进度通知和输出目录发布 |
 | `exerepair/cli.py` | `--enigma` 命令行入口和参数校验 |
@@ -17,7 +19,7 @@ ExeRepair 提供独立的 Enigma 配置解析、加密 section 恢复、section 
 
 ## 输入与准备
 
-静态恢复需要调用方提供经过入口分析确认的元数据 RVA。`--enigma-metadata-rva` 是恢复模式的必填参数。`--enigma --inspect` 可以先只解析 PE；提供元数据 RVA 后会继续验证配置描述符。
+受支持的引导可省略元数据 RVA：`--enigma --inspect` 分析可达入口并验证配置。无法识别的入口须明确提供 `--enigma-metadata-rva`。恢复节文件不等于重建可执行文件；只有完整布局和全部重建校验通过才输出 EXE。
 
 输入由 `PEImage.parse()` 严格检查 DOS/NT 头、位数、节表、Raw 范围和 RVA 映射。元数据解码按固定顺序尝试两种 MD5 派生 key，并验证：
 
@@ -28,16 +30,16 @@ ExeRepair 提供独立的 Enigma 配置解析、加密 section 恢复、section 
 
 ## 恢复流程
 
-`EnigmaService.recover()` 执行以下步骤：
+手动元数据、未提供完整 Loader 布局时，`EnigmaService.recover()` 执行以下兼容步骤：
 
 1. 读取并解析 PE；
 2. 解析 Enigma 配置和可选 Loader context；
 3. 读取 enabled section，并应用唯一 entry patch；
 4. 如果没有传入 salt，先检查未加盐状态；
-5. 对未知 salt 使用 `auto`、OpenCL、Numba CPU 或有界精确候选筛选；
+5. 对未知 salt 使用指定后端或按 CUDA、WGPU、OpenCL、Numba CPU、有界 Python 的顺序选择；
 6. 对每个候选执行所有 section 的 RC4、CRC32、LZ 和长度校验；
 7. 恢复 section 字节，并在 context 足够时提取 EVB 虚拟文件；
-8. 将恢复节写入 `output_directory/sections/`，将 EVB 相对路径写到同一输出目录。
+8. 在相邻暂存目录写入恢复节和 EVB，完成后整体发布到 `output_directory`，失败清理暂存。
 
 命令行示例：
 
@@ -59,7 +61,7 @@ python -m exerepair TARGET.exe --enigma --enigma-metadata-rva 0x2040 `
 
 ## EVB 与路径安全
 
-EVB v1 的目录记录与文件数据交错，v3 先解密并解压目录，再读取压缩索引和独立 LZ block。提取器限制最大展开尺寸、文件数量、子节点数量和记录边界，并拒绝绝对路径、`..`、设备名、通配符、环境变量样式路径及尾随点/空格路径。输出路径在写出前再次检查重复项。
+EVB v1 的目录记录与文件数据交错，v3 先解密并解压目录，再读取压缩索引和独立 LZ block。提取器按序列化字段、压缩输出长度及实际文件范围校验，不再施加固定的 256 MiB 展开或文件数量上限；同时拒绝绝对路径、`..`、设备名、通配符、环境变量样式路径及尾随点/空格路径。输出路径在写出前再次检查大小写不敏感的重复项及文件/目录冲突。无法确认容器时报告 `EVB status unconfirmed`。
 
 ## 公开接口
 
@@ -83,16 +85,9 @@ print(len(result.recovered_sections), len(result.evb_files))
 
 ## 当前边界
 
-以下功能当前没有纳入静态恢复流程：
+当前可自动追踪受支持的 x86/x64 引导，并推导普通配置读取器的 copy 投影；完整字段布局仍须外部提供并通过校验。重建模块处理入口、节属性、导入表、TLS、重定位、x64 异常表与校验和；非零导入缓冲区密钥、API 转发桩及 VM 启动代码暂不支持，遇到这些情况会拒绝输出 EXE。VM 入口扫描可用，语义分析与代码生成尚未完成。检测到机器绑定标志时拒绝恢复；只提供 copy 投影时无法保证识别该标志。`sections/` 字节不等于可运行 EXE，重建结果也仍需实际程序和资源的启动验收。
 
-- Loader 入口的静态 x86 指令跟踪和元数据/Loader 自动定位；
-- VM token、handler、模板入口和完整静态反虚拟化；
-- x86 IR、寄存器/标志语义和原生代码生成；
-- 原始 IAT、TLS、重定位和 Loader 启动路径重建；
-- 删除 Loader 后生成独立可运行 PE 的完整重建流程；
-- runtime DLL 单独提取模式和 CUDA/WGPU 构建链。
-
-因此 `sections/` 中的恢复字节和 EVB 文件是静态恢复产物；它们不自动等价于已经去壳且可直接运行的 EXE。现有 `RepairService` 的已验证 profile 流程继续使用自己的清单、捕获和事务发布契约，`--enigma` 是独立的静态检查/恢复入口。
+现有 `RepairService` 的已验证 profile 流程继续使用自己的清单、捕获和事务发布契约，`--enigma` 是独立的静态检查/恢复入口。
 
 ## 验证
 

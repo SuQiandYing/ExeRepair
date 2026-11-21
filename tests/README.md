@@ -17,6 +17,9 @@
 | `test_program.py` | 内嵌/外置主程序、多资源区块、失败签名和错误信息 |
 | `test_runtime_repair.py` | BCJ、补丁范围、清单 CRC/SHA、别名、事务重读、依赖延迟加载、helper 现场/栈 |
 | `test_enigma_recovery.py` | Enigma 算法向量、Enigma 配置/section、salt 搜索、EVB v1/v3、路径保护、服务输出和 CLI 路由 |
+| `test_enigma_integration.py` | 无子进程静态识别、外部布局、原子发布、CLI 兼容、完整布局 PE 重建及未支持功能拒绝写出 |
+| `test_enigma_static.py` | x86/x64 配置投影、VM 入口记录边界、子寄存器已知位、导入回读、raw 扩容与系统校验和交叉验证 |
+| `test_enigma_devices.py` | CPU 搜索边界、设备选择、可选 CUDA/WGPU 实机验证和多节候选复核 |
 | `test_native_repair.py` | 跳板保护、寄存器/标志、重定位块、PE 约束、服务与 CLI/GUI 分流 |
 | `test_disc_repair.py` | 光盘检查身份/结构、RX/RW 分离、每字节保护、模块重定位、ABI 保持、单次回调与统一事务 |
 | `test_disc_discovery.py` | 通用候选、运行时证据绑定、跳转目标、错误分支、临时资源与逐字节 worker 保护 |
@@ -39,6 +42,10 @@ python -m pytest tests/test_runtime_repair.py -k manifest -q
 python -m ruff check exerepair tests tools
 ```
 
+设备回归需安装对应可选依赖并设置 `$env:EXEREPAIR_TEST_GPU = "1"` 后运行
+`python -B -m pytest tests/test_enigma_devices.py -q -p no:cacheprovider`。
+默认不初始化 GPU；显式启用后缺少设备会使相关用例失败，不把它计作验证通过。
+
 测试通过 `tmp_path` 使用临时文件，通过 monkeypatch 和合成适配器隔离外部依赖。
 测试函数的参数表示 pytest 夹具或参数化输入，不是产品 CLI 参数。
 参数化用例会展开为多个测试项，因此函数数量与执行测试数量不同。
@@ -51,7 +58,7 @@ python -m ruff check exerepair tests tools
 
 ## 验收范围
 
-合成测试不自动证明实际目标程序启动、所有资源存在、GPU 驱动可用或 GUI 布局完整。
+单元测试不自动证明实际目标程序启动、所有资源存在、GPU 驱动可用或 GUI 布局完整。
 真实运行与回滚需要分别记录输入摘要、同一操作输入、退出原因和可见结果。
 更改功能时保留对应回归；文档或显示名称更新不改变既有算法断言。
 

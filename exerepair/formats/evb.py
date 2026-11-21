@@ -197,8 +197,6 @@ def _interleaved_directory(container: bytes, state: bytes) -> tuple[_Node, ...]:
             raise EnigmaFormatError(f"unknown EVB node kind {kind}")
         if children:
             pending.append((item, children))
-        if len(files) > 0x100000:
-            raise EnigmaFormatError("too many EVB files")
     if at != len(container):
         raise EnigmaFormatError("unparsed interleaved EVB container bytes")
     return tuple(files)

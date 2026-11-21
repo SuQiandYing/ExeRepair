@@ -11,7 +11,7 @@ from .results import (
     PatchInfo,
 )
 from .service import ContainerService
-from .enigma import EnigmaInspection, EnigmaRecoveryResult, EnigmaService
+from .enigma import EnigmaInspection, EnigmaNativeCode, EnigmaRecoveryResult, EnigmaService
 
 __all__ = [
     "ExtractionOptions",
@@ -27,4 +27,5 @@ __all__ = [
     "EnigmaInspection",
     "EnigmaRecoveryResult",
     "EnigmaService",
+    "EnigmaNativeCode",
 ]
