@@ -266,6 +266,15 @@ V1–V7容器布局、记录、模式和签名/XOR变换。
 
 ## Enigma 配置、节与 EVB
 
+`enigma_static.py` 和 `enigma_loader.py` 从可达的 x86/x64 入口定位配置及 Loader，解析有界 runtime 记录并扫描注册 VM 入口。
+`enigma_layout.py` 通过 token、原生扩展和字段消费者推导完整配置布局；无法确认全部字段时保留验证过的 copy 投影。
+
+`enigma_cpu.py` 与 `enigma_expr.py` 共用指令语义、已知位、条件事实和位表达式，供引导、配置扩展与 VM 使用。
+`enigma_vm.py` 恢复 VM 控制流、宿主读写、内部调用和 continuation，`enigma_codegen.py` 优化并生成 x86/x64 原生代码，保留数据地址别名和重定位。
+
+`enigma_rebuild.py` 连接完整配置、导入恢复、PE32 VM 入口和 PE32+ 启动桥，以及 TLS、重定位和异常表。
+`pe_rebuild.py` 读取普通 PE 导入、生成导入表，保留宿主 RVA 并重排/扩容节，更新入口、目录和 PE 校验和。完整恢复结果与旧式 `restore_recovered_sections()` 分开提供。
+
 `enigma_common.py` 保存 Enigma codec、crypto 和 IDEA 处理逻辑：
 有界 LZ、前缀筛选、Enigma 分支修复、RC4、section key、可复用的 `SectionProbe`、IEEE CRC32 和 IDEA CBC。
 
@@ -292,12 +301,28 @@ V1–V7容器布局、记录、模式和签名/XOR变换。
 | `stored_sections(data, pe, config)` | 从描述符 RVA 读取 enabled packed sections。 |
 | `decode_section(section, salt=None, filter_branches=False)` | 完整 CRC、解密、长度和 LZ 校验。 |
 | `search_salt(sections, start=0, count=2**32, backend='cpu')` | 纯 Python 精确搜索，适合小范围和算法验证。 |
-| `parse_import_records(plain, key, flag_size)` | 验证 IDEA import record 的名称、序号、IAT slot 和完整消费。 |
+| `parse_import_records(plain, key, flag_size, *, bitness=32, resolve=None)` | 验证 x86/x64 IDEA 导入记录的名称、序号、IAT 槽和完整消费，支持间接引用解析。 |
 | `restore_recovered_sections(data, pe, recovered)` | 在原始 raw 容量允许时写回恢复字节；不处理 IAT/TLS/重定位/Loader 删除。 |
 
 ## `evb.py`
 
 `extract_evb(data, pe, context)` 返回 `EVBFile` 元组。它会区分 EVB v1 的交错目录与 v3 的压缩目录，分别验证明文/压缩存储解释，拒绝路径穿越和设备名，并在发现多个可解释容器时失败关闭。
+
+## 静态分析与完整重建接口
+
+| 模块 / 接口 | 作用 |
+| --- | --- |
+| `enigma_static.analyze_entry(image, pe=None)` | 跟踪可达引导、解码循环和辅助调用，返回元数据 RVA 与 Loader。 |
+| `enigma_loader.runtime_records(image)` | 验证序列化记录、流、处理器和 dispatcher 的边界及长度。 |
+| `enigma_loader.loader_layout(image)` | 返回自动识别的 `EnigmaLayout`。 |
+| `enigma_vm.Profile.parse(image)` | 从 EXE 或 runtime 创建 VM 上下文，并保留宿主稳定头字段。 |
+| `enigma_vm.compile_graphs(profile, roots, *, seconds=None)` | 恢复函数和 continuation 图，按墙钟预算执行。 |
+| `enigma_codegen.generate(graphs, image_base, rva)` | 生成可链接代码、入口、数据副本、地址重定位及汇编列表。 |
+| `enigma_rebuild.recover_imports(image, pe, configuration, recovered)` | 验证密钥、名称/序号、IAT、间接操作数和 API 转发桩。 |
+| `enigma_rebuild.rebuild(image, configuration, recovered)` | 执行完整宿主 PE 重建，返回新的 EXE 字节。 |
+| `pe_rebuild.imported_names(image, pe=None)` / `checksum(image)` | 普通 PE 导入名称和校验和检查。 |
+
+详细模式、外部布局、支持边界及验证见 [Enigma 静态分析](../../docs/ENIGMA_STATIC_ENGINE.md)。
 
 ## 对应验证
 

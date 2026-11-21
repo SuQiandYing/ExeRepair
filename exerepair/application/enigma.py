@@ -52,6 +52,9 @@ class EnigmaNativeCode:
     rva: int
     code: bytes
     assembly: str
+    relocations: tuple[int, ...] = ()
+    entries: tuple[tuple[int, int], ...] = ()
+    blocks: int = 0
 
 
 class EnigmaService:
@@ -244,8 +247,43 @@ class EnigmaService:
     ) -> EnigmaNativeCode:
         if not 0 <= rva < 1 << 32:
             raise ValueError("VM entry RVA must be a 32-bit unsigned value")
-        raise EnigmaFormatError(
-            "VM code generation is not implemented by this build; no output was written"
+        from ..formats.enigma_codegen import generate
+        from ..formats.enigma_vm import Profile, compile_graphs
+
+        source = Path(target).expanduser().resolve(strict=True)
+        image = source.read_bytes()
+        pe = PEImage.parse(image)
+        profile = Profile.parse(image)
+        output_rva = (max(profile.entries + (pe.size_of_image,)) + 0x1000) & ~0xFFF
+        if profile.base + output_rva >= 1 << pe.bitness:
+            raise EnigmaFormatError(
+                "Native output address exceeds the architecture width"
+            )
+        program = generate(compile_graphs(profile, (rva,)), profile.base, output_rva)
+        if output is not None:
+            destination = Path(output).expanduser().absolute()
+            data = (
+                program.code
+                if destination.suffix.casefold() == ".bin"
+                else program.assembly.encode("utf-8")
+            )
+            write_new_file(destination, data)
+        return EnigmaNativeCode(
+            "x64" if pe.bitness == 64 else "x86",
+            rva,
+            profile.base,
+            program.rva,
+            program.code,
+            program.assembly,
+            program.relocations,
+            tuple(
+                sorted(
+                    (start[1], target)
+                    for start, target in program.entries.items()
+                    if start[0] == "function"
+                )
+            ),
+            program.blocks,
         )
 
 

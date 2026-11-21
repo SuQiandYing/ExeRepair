@@ -31,6 +31,12 @@ OpenCL 输入前缀为 16 字节，密文至少 128 字节；扫描区间有 32 
 `auto` 依次尝试 CUDA、WGPU、OpenCL、Numba CPU 和有界 Python 校验；成功完成的范围不重复搜索。显式选择不可用的后端会报错。适配器不保存 salt 或派生 key，也不把候选写入搜索游标。
 
 静态分析在当前进程内处理输入字节。`enigma_output.py` 负责独占写入、Windows 大小写不敏感的输出冲突校验和暂存目录发布。接口和支持边界见 [Enigma 静态分析](../../docs/ENIGMA_STATIC_ENGINE.md)。
+
+### CUDA / WGPU 与局部组件
+
+`gpu_filter.py` 提供 CUDA 前缀/CRC 筛选和 WGPU CRC 筛选，复用设备输入、流水线及输出容量，并在 `close()` 释放本实例资源。
+`cuda_runtime.py` 按本机驱动选择兼容组件，从官方清单下载并校验摘要及长度，保存 NVRTC/builtins、头文件与许可。默认准备在当前环境内，可通过 `EXEREPAIR_CUDA_RUNTIME` 指定已准备目录；使用前校验摘要。Windows 保持局部 DLL 搜索句柄，Linux 按绝对路径预加载局部共享库。
+
 ### 捕获与恢复
 
 `capture_context()` 只为已验证载荷配置创建自己的临时探测副本及 Frida 会话。
@@ -87,7 +93,17 @@ CPU 与 GPU 位图只筛选结构候选，不是最终成功条件。显式 GPU 
 
 | 函数签名 | 功能、结果与边界 |
 | --- | --- |
-| `search_salt(sections, *, start=0, count=1 << 32, backend="auto", progress=None) -> int | None` | 选择 CUDA/WGPU/OpenCL/Numba/纯 Python 筛选，并以完整 section 校验确认 salt；未加盐时返回 `None`，没有匹配时抛出 `EnigmaFormatError`。 |
+| `search_salt(sections, *, start=0, count=1 << 32, backend="auto", progress=None) -> int &#124; None` | 选择 CUDA/WGPU/OpenCL/Numba/纯 Python 筛选，并以完整 section 校验确认 salt；未加盐时返回 `None`，没有匹配时抛出 `EnigmaFormatError`。 |
+
+### `cuda_runtime.py` / `gpu_filter.py`
+
+| 接口 | 行为 |
+| --- | --- |
+| `prepare_cuda(destination=None, *, release=None, refresh=False, progress=None)` | 有兼容设备时准备组件；完整校验后整体发布，失败恢复旧目录。 |
+| `available_runtime()` | 读取局部配置，重新校验组件摘要并返回可用运行目录。 |
+| `CudaFilter.scan(section, start, count)` / `WebGPUFilter.scan(...)` | 返回候选位图；输入及区间有明确边界，结果须全节验证。 |
+| `CudaFilter.close()` / `WebGPUFilter.close()` | 释放缓冲区、内存池和搜索目录句柄，重复关闭可用。 |
+
 ### `component_recovery.py`
 
 合成向量验证、上下文校验、后端选择、有界恢复与搜索游标。

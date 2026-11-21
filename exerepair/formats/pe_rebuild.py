@@ -208,6 +208,7 @@ def rebuild_image(
     imports: Iterable[ImportRecord] | None = None,
     directories: dict[int, tuple[int, int]] | None = None,
     new_sections: Iterable[tuple[str, int, bytes, int]] = (),
+    retained_rvas: set[int] | None = None,
 ) -> bytes:
     """Reallocate raw sections while retaining virtual addresses and PE metadata.
 
@@ -232,6 +233,8 @@ def rebuild_image(
         replacements[item.rva] = bytes(item.bytes)
     flags = characteristics or {}
     for section in pe.sections:
+        if retained_rvas is not None and section.virtual_address not in retained_rvas:
+            continue
         data = replacements.get(section.virtual_address)
         if data is None:
             data = image[section.raw_offset : section.raw_offset + section.raw_size]
@@ -251,16 +254,6 @@ def rebuild_image(
     ):
         if left[2] and left[1] + left[2] > right[1] and right[2]:
             raise EnigmaFormatError("Expanded virtual sections overlap")
-    entry_section = next(
-        (
-            section
-            for section in sections
-            if section[1] <= entry_rva < section[1] + section[2]
-        ),
-        None,
-    )
-    if entry_section is None or not entry_section[4] & 0x20000000:
-        raise EnigmaFormatError("Restored entry is outside executable sections")
     updates = dict(directories or {})
     if imports is not None:
         imports = tuple(imports)
@@ -307,6 +300,16 @@ def rebuild_image(
         if any(rva < old[1] + old[2] and old[1] < rva + len(data) for old in sections):
             raise EnigmaFormatError("Additional section overlaps the image")
         sections.append([name, rva, len(data), bytearray(data), section_flags])
+    entry_section = next(
+        (
+            section
+            for section in sections
+            if section[1] <= entry_rva < section[1] + section[2]
+        ),
+        None,
+    )
+    if entry_section is None or not entry_section[4] & 0x20000000:
+        raise EnigmaFormatError("Restored entry is outside executable sections")
     required_headers = align(table + len(sections) * 40, pe.file_alignment)
     if required_headers > len(headers):
         first_rva = min(section[1] for section in sections if section[2])
@@ -324,6 +327,8 @@ def rebuild_image(
         struct.pack_into("<II", headers, directory_start + index * 8, rva, size)
     count = struct.unpack_from("<I", headers, directory_start - 4)[0]
     struct.pack_into("<I", headers, directory_start - 4, max(count, max(updates) + 1))
+    old_table_end = table + len(pe.sections) * 40
+    headers[table:old_table_end] = bytes(old_table_end - table)
     struct.pack_into("<H", headers, nt + 6, len(sections))
     struct.pack_into("<II", headers, nt + 12, 0, 0)
     struct.pack_into("<I", headers, optional + 16, entry_rva)

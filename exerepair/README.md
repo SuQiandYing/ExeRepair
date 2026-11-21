@@ -1,7 +1,7 @@
 # 包入口、公共 API 与命令行
 
 本目录连接命令行、桌面入口和公共 API，具体格式与处理用例分别放在子目录。
-`__init__.py` 导出容器、Enigma 和版本接口；`api.py` 汇总容器、Enigma 与修复接口；
+`__init__.py` 导出容器与 Enigma 接口；`api.py` 汇总容器、Enigma 与修复接口；
 `__main__.py` 提供模块式 CLI 入口。`crypto.py`、`pe.py`、`stub.py`
 是兼容导出层，不重复维护算法实现。
 
@@ -11,6 +11,8 @@
 - 有输入时先加载容器；加载失败且文件存在时尝试修复参数匹配。
   显式指定 `--disc-profile` 时直接进入光盘配置检查，不回退至容器提取。
 - `--inspect` 只打印信息；处理动作分别调用容器或修复应用服务。
+- `--enigma` 或 `--mode` 直接进入静态 Enigma 服务；四个模式为 `unpack`、`runtime`、`scan`、`devirt`。
+- `devirt` 接受注册 VM 入口 RVA，返回 x86/x64 原生机器码或汇编列表；外部布局由 `--enigma-layout` 接入配置恢复。
 - `WrappedProgram` 保留上一次加载、错误和输出位置，供有状态脚本使用。
 
 ## 主要契约
@@ -22,6 +24,7 @@
 
 推荐集成导入 `exerepair.api`；不需要 GUI 的调用不应主动导入 `ui.view`。
 参数范围、默认输出和返回码见根目录 README。
+Enigma 集成公开 `EnigmaService`、`EnigmaLayout` 和 `EnigmaNativeCode`，覆盖自动布局、runtime、VM、完整 PE 与 EVB；接口和示例见 [静态分析](../docs/ENIGMA_STATIC_ENGINE.md)。
 
 ## 模块、类型与逐项接口
 
@@ -67,6 +70,7 @@
 | `_recovery_options(parser: argparse.ArgumentParser) -> None` | 添加清单、工作目录、压缩器、后端与有界搜索选项。 |
 | `build_parser() -> argparse.ArgumentParser` | 返回完整 argparse 解析器，不执行处理。 |
 | `_print_program(program) -> None` | 按固定字段顺序打印容器、主程序及有效区块信息。 |
+| `_enigma_command(target: Path, args) -> int` | 校验模式和参数，执行静态恢复、runtime 提取、扫描或 VM 原生生成；输出独占创建。 |
 | `_inspect_or_repair(target: Path, args) -> int` | 匹配修复配置；只读模式打印后返回，否则执行修复并打印事务结果。 |
 | `main(argv: list[str] &#124; None=None) -> int` | 解析本模块参数并执行所述入口；返回退出状态，具体输入见本节说明。 |
 

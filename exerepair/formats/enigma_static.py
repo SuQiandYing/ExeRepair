@@ -40,6 +40,7 @@ class Memory:
         self.regions: list[tuple[int, bytes, int]] = []
         self.overlay: dict[int, int | None] = {}
         self.version = 0
+        self.on_patch = None
 
     def map(self, address: int, data: bytes, size: int | None = None) -> None:
         extent = len(data) if size is None else size
@@ -87,6 +88,8 @@ class Memory:
         for at in range(address, address + len(data)):
             self.overlay.pop(at, None)
         self.version += 1
+        if self.on_patch is not None:
+            self.on_patch(address, len(data))
 
 
 _ALIASES = {}
@@ -111,8 +114,20 @@ for _number in range(8, 16):
         _ALIASES[f"r{_number}{_suffix}"] = (f"r{_number}", _bits, 0)
 
 
+class _StartupImage:
+    def __init__(self, memory: Memory) -> None:
+        self.memory = memory
+
+    def bytes(self, address: int, size: int) -> bytes | None:
+        value = self.memory.read(address, size)
+        return None if value is None else value.to_bytes(size, "little")
+
+
 class StartupMachine:
     def __init__(self, image: bytes, pe: PEImage) -> None:
+        from .enigma_cpu import CPU
+        from .enigma_expr import Expressions
+
         self.pe = pe
         self.width = pe.bitness // 8
         self.mask = (1 << pe.bitness) - 1
@@ -125,35 +140,100 @@ class StartupMachine:
                 image[section.raw_offset : section.raw_offset + section.raw_size],
                 max(section.virtual_size, section.raw_size),
             )
-        self.registers = dict.fromkeys({value[0] for value in _ALIASES.values()}, 0)
-        self.known = dict.fromkeys(self.registers, 0)
-        self.set_reg("rsp", 0x200100000 if pe.bitness == 64 else 0x20000000)
-        self.flags: dict[str, bool | None] = dict.fromkeys(("z", "s", "c", "o", "p"))
-        self.pc = pe.image_base + pe.entry_rva
+        self.cpu = CPU(
+            _StartupImage(self.memory),
+            Expressions(pe.bitness),
+            stack=0x200100000 if pe.bitness == 64 else 0x20000000,
+        )
+        self.state = self.cpu.initial(pe.image_base + pe.entry_rva)
+        self.flags = dict.fromkeys(("z", "s", "c", "o", "p", "a", "d"))
+        self.calls: list[tuple[int, int]] = []
+        self.memory.on_patch = self._invalidate
+
+    @property
+    def pc(self) -> int:
+        return self.state.pc
+
+    @pc.setter
+    def pc(self, value: int) -> None:
+        self.state.pc = value
+
+    @property
+    def registers(self) -> dict[str, int]:
+        from .enigma_cpu import REGISTERS
+
+        return {
+            name: value.facts.bits
+            for name, value in zip(REGISTERS, self.state.registers)
+        }
+
+    @property
+    def known(self) -> dict[str, int]:
+        from .enigma_cpu import REGISTERS
+
+        return {
+            name: value.facts.known
+            for name, value in zip(REGISTERS, self.state.registers)
+        }
+
+    def _invalidate(self, address: int, size: int) -> None:
+        self.state.memory = {
+            at: value
+            for at, value in self.state.memory.items()
+            if not address <= at < address + size
+        }
+        self.state.words = {
+            (at, width): value
+            for (at, width), value in self.state.words.items()
+            if not at < address + size or not address < at + width
+        }
+        self.state.guest_memory.clear()
+        self.state.guest_values.clear()
+        self.state.epoch += 1
+
+    def _sync_flags(self) -> None:
+        from .enigma_cpu import FLAG_BITS, bit
+        from .enigma_expr import Facts, Value
+
+        for name, wanted in self.flags.items():
+            if wanted == bit(self.state.flags.facts, name):
+                continue
+            offset = FLAG_BITS[name]
+            mask = 1 << offset
+            value = (
+                self.cpu.constant(int(wanted), 1)
+                if wanted is not None
+                else self.cpu.extract(self.cpu.unknown(), 0, 1)
+            )
+            before = self.state.flags
+            expression = self.cpu.expressions.insert(before.expr, value.expr, offset, 1)
+            self.state.flags = Value(
+                expression,
+                Facts(
+                    (before.facts.bits & ~mask) | (value.facts.bits << offset),
+                    (before.facts.known & ~mask) | (value.facts.known << offset),
+                ),
+            )
+
+    def _publish(self) -> None:
+        from .enigma_cpu import bit
+
+        for at, value in self.state.memory.items():
+            self.memory.write(at, 1, value.get(self.cpu.expressions))
+        self.flags.update(
+            {name: bit(self.state.flags.facts, name) for name in self.flags}
+        )
+        self.state.effects.clear()
 
     def reg(self, name: str) -> int | None:
-        if name in ("eip", "rip"):
-            return self.pc
-        root, bits, shift = _ALIASES.get(name, (name, self.pe.bitness, 0))
-        mask = ((1 << min(bits, self.pe.bitness)) - 1) << shift
-        if self.known.get(root, 0) & mask != mask:
-            return None
-        return (self.registers[root] & mask) >> shift
+        return self.cpu.reg(self.state, name).get(self.cpu.expressions)
 
     def set_reg(self, name: str, value: int | None) -> None:
-        root, bits, shift = _ALIASES.get(name, (name, self.pe.bitness, 0))
-        mask = (((1 << bits) - 1) << shift) & self.mask
-        written = mask if bits < 32 else self.mask
-        known = self.known.get(root, 0) & ~written
-        previous = self.registers.get(root, 0) & ~written
-        if value is not None:
-            previous |= (value << shift) & mask
-            known |= mask
-        # A 32-bit destination clears the high half even when its low bits are unknown.
-        if bits == 32 and self.pe.bitness == 64:
-            known |= self.mask ^ 0xFFFFFFFF
-        self.registers[root] = previous
-        self.known[root] = known
+        self.cpu.set_reg(
+            self.state,
+            name,
+            self.cpu.constant(value) if value is not None else self.cpu.unknown(),
+        )
 
     def instruction(self, address: int | None = None):
         at = self.pc if address is None else address
@@ -169,384 +249,76 @@ class StartupMachine:
         return result
 
     def address(self, instruction, operand) -> int | None:
-        memory = operand.mem
-        if memory.segment and instruction.reg_name(memory.segment) in ("fs", "gs"):
+        if operand.mem.segment and instruction.reg_name(operand.mem.segment) in (
+            "fs",
+            "gs",
+        ):
             return None
-        base = 0
-        if memory.base:
-            name = instruction.reg_name(memory.base)
-            base = (
-                instruction.address + instruction.size
-                if name in ("eip", "rip")
-                else self.reg(name)
-            )
-        index = self.reg(instruction.reg_name(memory.index)) if memory.index else 0
-        if base is None or index is None:
-            return None
-        return (base + index * memory.scale + memory.disp) & self.mask
+        return self.cpu.address(self.state, instruction, operand).get(
+            self.cpu.expressions
+        )
 
     def value(self, instruction, operand) -> int | None:
-        if operand.type == 1:
-            return self.reg(instruction.reg_name(operand.reg))
-        if operand.type == 2:
-            return operand.imm & ((1 << (operand.size * 8)) - 1)
-        if operand.type == 3:
-            return self.memory.read(self.address(instruction, operand), operand.size)
-        raise EnigmaFormatError("Unsupported startup operand")
+        return self.cpu.operand(self.state, instruction, operand).get(
+            self.cpu.expressions
+        )
 
     def store(self, instruction, operand, value: int | None) -> None:
-        if operand.type == 1:
-            self.set_reg(instruction.reg_name(operand.reg), value)
-        elif operand.type == 3:
-            self.memory.write(
-                required(self.address(instruction, operand), "write address"),
-                operand.size,
-                value,
-            )
-        else:
-            raise EnigmaFormatError("Invalid startup destination")
+        self.cpu.store(
+            self.state,
+            instruction,
+            operand,
+            self.cpu.constant(value) if value is not None else self.cpu.unknown(),
+        )
+        self._publish()
 
     def push(self, value: int | None, size: int | None = None) -> None:
-        size = self.width if size is None else size
-        pointer = required(self.reg("rsp"), "stack pointer") - size
-        self.set_reg("rsp", pointer)
-        self.memory.write(pointer, size, value)
+        self.cpu.push(
+            self.state,
+            self.cpu.constant(value) if value is not None else self.cpu.unknown(),
+            size,
+        )
+        self._publish()
 
     def pop(self, size: int | None = None) -> int | None:
-        size = self.width if size is None else size
-        pointer = required(self.reg("rsp"), "stack pointer")
-        value = self.memory.read(pointer, size)
-        self.set_reg("rsp", pointer + size)
-        return value
+        value = self.cpu.pop(self.state, size)
+        self._publish()
+        return value.get(self.cpu.expressions)
 
     def arithmetic_flags(self, operation: str, left, right, result, bits: int) -> None:
-        if result is None or left is None or right is None:
-            self.flags = dict.fromkeys(self.flags)
-            return
-        mask = (1 << bits) - 1
-        sign = 1 << (bits - 1)
-        value = result & mask
-        self.flags.update(
-            z=value == 0, s=bool(value & sign), p=(value & 255).bit_count() % 2 == 0
+        self._sync_flags()
+        values = tuple(
+            self.cpu.constant(value, bits) if value is not None else self.cpu.unknown()
+            for value in (left, right, result)
         )
-        if operation in ("add", "adc", "inc"):
-            self.flags.update(
-                c=result > mask, o=bool((~(left ^ right) & (left ^ value)) & sign)
-            )
-        elif operation in ("sub", "sbb", "cmp", "dec", "neg"):
-            self.flags.update(
-                c=left < right, o=bool(((left ^ right) & (left ^ value)) & sign)
-            )
-        else:
-            self.flags.update(c=False, o=False)
+        self.cpu.flags(self.state, operation, *values, bits)
+        self._publish()
 
     def condition(self, suffix: str) -> bool | None:
-        flags = self.flags
-        aliases = {
-            "e": "z",
-            "ne": "nz",
-            "b": "c",
-            "ae": "nc",
-            "nb": "nc",
-            "na": "be",
-            "nbe": "a",
-            "nge": "l",
-            "nl": "ge",
-            "ng": "le",
-            "nle": "g",
-            "pe": "p",
-            "po": "np",
-        }
-        suffix = aliases.get(suffix, suffix)
-        names = {
-            "z": ("z",),
-            "nz": ("z",),
-            "c": ("c",),
-            "nc": ("c",),
-            "s": ("s",),
-            "ns": ("s",),
-            "o": ("o",),
-            "no": ("o",),
-            "p": ("p",),
-            "np": ("p",),
-            "a": ("c", "z"),
-            "be": ("c", "z"),
-            "g": ("s", "o", "z"),
-            "le": ("s", "o", "z"),
-            "l": ("s", "o"),
-            "ge": ("s", "o"),
-        }
-        if suffix not in names or any(flags[key] is None for key in names[suffix]):
-            return None
-        if suffix.startswith("n"):
-            return not flags[suffix[1:]]
-        if suffix in flags:
-            return flags[suffix]
-        return {
-            "a": not flags["c"] and not flags["z"],
-            "be": flags["c"] or flags["z"],
-            "g": not flags["z"] and flags["s"] == flags["o"],
-            "le": flags["z"] or flags["s"] != flags["o"],
-            "l": flags["s"] != flags["o"],
-            "ge": flags["s"] == flags["o"],
-        }[suffix]
+        self._sync_flags()
+        result = self.cpu.condition(self.state, suffix).get(self.cpu.expressions)
+        return None if result is None else bool(result)
 
     def step(self, instruction) -> None:
-        name = instruction.mnemonic
-        operands = instruction.operands
-        following = instruction.address + instruction.size
-        self.pc = following
-        values = (
-            [self.value(instruction, operand) for operand in operands]
-            if name != "lea"
-            else []
-        )
-        if name in ("nop", "endbr32", "endbr64", "cld"):
-            return
-        if name == "stmxcsr":
-            self.store(instruction, operands[0], None)
-            return
-        if name in ("mov", "movabs", "movzx", "movsx", "movsxd"):
-            value = values[1]
-            if value is not None and name in ("movsx", "movsxd"):
-                bits = operands[1].size * 8
-                value = (value ^ (1 << (bits - 1))) - (1 << (bits - 1))
-            self.store(instruction, operands[0], value)
-        elif name == "lea":
-            self.store(instruction, operands[0], self.address(instruction, operands[1]))
-        elif name == "push":
-            self.push(values[0])
-        elif name == "pop":
-            self.store(instruction, operands[0], self.pop())
-        elif name in ("pushal", "pushad"):
-            saved = self.reg("esp")
-            for register in ("eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"):
-                self.push(saved if register == "esp" else self.reg(register), 4)
-        elif name in ("popal", "popad"):
-            for register in ("edi", "esi", "ebp", "esp", "ebx", "edx", "ecx", "eax"):
-                value = self.pop(4)
-                if register != "esp":
-                    self.set_reg(register, value)
-        elif name in ("pushfd", "pushfq", "pushf"):
-            self.push(None)
-        elif name in ("popfd", "popfq", "popf"):
-            self.pop()
-            self.flags = dict.fromkeys(self.flags)
-        elif name == "leave":
-            self.set_reg("rsp", self.reg("rbp"))
-            self.set_reg("rbp", self.pop())
-        elif name == "xchg":
-            self.store(instruction, operands[0], values[1])
-            self.store(instruction, operands[1], values[0])
-        elif name in ("jmp", "call", "ret", "retf"):
-            if name.startswith("ret"):
-                self.pc = required(self.pop(), "return address")
-                if operands:
-                    self.set_reg(
-                        "rsp", required(self.reg("rsp"), "stack pointer") + values[0]
-                    )
-            else:
-                if name == "call":
-                    self.push(following)
-                self.pc = required(values[0], "branch target")
-        elif name.startswith("j"):
-            if name in ("jecxz", "jrcxz", "jcxz"):
-                condition = (
-                    required(
-                        self.reg({"jecxz": "ecx", "jrcxz": "rcx", "jcxz": "cx"}[name]),
-                        "branch counter",
-                    )
-                    == 0
-                )
-            else:
-                condition = self.condition(name[1:])
-                if condition is None:
-                    raise EnigmaFormatError(
-                        "Startup branch depends on an unknown input"
-                    )
-            if condition:
-                self.pc = required(values[0], "branch target")
-        elif name.startswith("set") or name.startswith("cmov"):
-            condition = self.condition(name[3:] if name.startswith("set") else name[4:])
-            if name.startswith("set"):
-                self.store(
-                    instruction,
-                    operands[0],
-                    None if condition is None else int(condition),
-                )
-            else:
-                self.store(
-                    instruction,
-                    operands[0],
-                    values[1]
-                    if condition
-                    else values[0]
-                    if condition is False
-                    else None,
-                )
-        elif name in (
-            "add",
-            "sub",
-            "adc",
-            "sbb",
-            "xor",
-            "or",
-            "and",
-            "cmp",
-            "test",
-            "inc",
-            "dec",
-            "neg",
-            "not",
-            "shl",
-            "sal",
-            "shr",
-            "sar",
-            "rol",
-            "ror",
-            "imul",
+        from .enigma_cpu import Branch, Transfer
+
+        self._sync_flags()
+        event = self.cpu.step(self.state, instruction)
+        if isinstance(event, Branch):
+            raise EnigmaFormatError("Startup branch depends on an unknown input")
+        if (
+            isinstance(event, Transfer)
+            and event.target.get(self.cpu.expressions) is None
         ):
-            left = values[0]
-            right = values[1] if len(values) > 1 else 1
-            if name == "imul" and len(values) == 3:
-                left, right = values[1:]
-            bits = operands[0].size * 8
-            mask = (1 << bits) - 1
-            result = None
-            same = (
-                len(operands) > 1
-                and operands[0].type == operands[1].type == 1
-                and operands[0].reg == operands[1].reg
-            )
-            old_flags = self.flags.copy()
-            flag_right = right
-            if same and name in ("xor", "sub", "cmp"):
-                left = right = result = 0
-                flag_right = 0
-            elif name in ("and", "test") and (left == 0 or right == 0):
-                left = right = result = 0
-            elif left is not None and right is not None:
-                if name in ("adc", "sbb"):
-                    carry = self.flags["c"]
-                    if carry is None:
-                        self.store(instruction, operands[0], None)
-                        self.flags = dict.fromkeys(self.flags)
-                        return
-                    right += carry
-                if name in ("add", "adc", "inc"):
-                    result = left + right
-                elif name in ("sub", "sbb", "cmp", "dec"):
-                    result = left - right
-                elif name in ("and", "test"):
-                    result = left & right
-                elif name == "or":
-                    result = left | right
-                elif name == "xor":
-                    result = left ^ right
-                elif name == "not":
-                    result = ~left
-                elif name == "neg":
-                    left, right = 0, left
-                    result = -right
-                elif name == "imul":
-                    result = left * right
-                else:
-                    shift = right & (63 if bits == 64 else 31)
-                    if name in ("shl", "sal"):
-                        result = left << shift
-                    elif name == "shr":
-                        result = left >> shift
-                    elif name == "sar":
-                        signed = (left ^ (1 << (bits - 1))) - (1 << (bits - 1))
-                        result = signed >> shift
-                    else:
-                        shift %= bits
-                        result = (
-                            ((left << shift) | (left >> (bits - shift)))
-                            if name == "rol"
-                            else ((left >> shift) | (left << (bits - shift)))
-                        )
-            if name not in ("cmp", "test"):
-                self.store(
-                    instruction, operands[0], None if result is None else result & mask
-                )
-            if name != "not":
-                carry = self.flags["c"]
-                self.arithmetic_flags(name, left, right, result, bits)
-                if name in ("adc", "sbb") and result is not None:
-                    sign = 1 << (bits - 1)
-                    signs = ~(left ^ flag_right) if name == "adc" else left ^ flag_right
-                    self.flags["o"] = bool(signs & (left ^ result) & sign)
-                if name in ("inc", "dec"):
-                    self.flags["c"] = carry
-                if name in ("shl", "sal", "shr", "sar", "rol", "ror"):
-                    shift = (
-                        None if right is None else right & (63 if bits == 64 else 31)
-                    )
-                    if name in ("rol", "ror") and shift is not None:
-                        shift %= bits
-                    if shift == 0:
-                        self.flags = old_flags
-                    elif result is None or shift is None:
-                        self.flags = dict.fromkeys(self.flags)
-                    elif name in ("rol", "ror"):
-                        self.flags = old_flags
-                        self.flags["c"] = bool(
-                            result & (1 if name == "rol" else 1 << (bits - 1))
-                        )
-                        self.flags["o"] = (
-                            bool(
-                                ((result >> (bits - 1)) & 1)
-                                ^ (
-                                    self.flags["c"]
-                                    if name == "rol"
-                                    else (result >> (bits - 2)) & 1
-                                )
-                            )
-                            if shift == 1
-                            else None
-                        )
-                    else:
-                        self.flags["c"] = (
-                            bool(
-                                (
-                                    left
-                                    >> (
-                                        bits - shift
-                                        if name in ("shl", "sal")
-                                        else shift - 1
-                                    )
-                                )
-                                & 1
-                            )
-                            if shift <= bits
-                            else None
-                        )
-                        self.flags["o"] = (
-                            bool(((result >> (bits - 1)) & 1) ^ self.flags["c"])
-                            if shift == 1 and name in ("shl", "sal")
-                            else bool(left >> (bits - 1))
-                            if shift == 1 and name == "shr"
-                            else False
-                            if shift == 1
-                            else None
-                        )
-                if name == "imul":
-                    self.flags = dict.fromkeys(self.flags)
-        elif name in ("clc", "stc", "cmc"):
-            self.flags["c"] = (
-                False
-                if name == "clc"
-                else True
-                if name == "stc"
-                else None
-                if self.flags["c"] is None
-                else not self.flags["c"]
-            )
-        else:
-            raise EnigmaFormatError(
-                f"Unsupported startup instruction: {name} at 0x{instruction.address:x}"
-            )
+            raise EnigmaFormatError("Startup branch target depends on an unknown input")
+        if any(effect[0] == "store" for effect in self.state.effects):
+            raise EnigmaFormatError("Startup write address depends on an unknown input")
+        pointer = self.reg("rsp")
+        if pointer is not None:
+            self.calls = [(at, target) for at, target in self.calls if at >= pointer]
+            if instruction.mnemonic == "call":
+                self.calls.append((pointer, instruction.address + instruction.size))
+        self._publish()
 
 
 @dataclass(frozen=True, slots=True)
@@ -616,6 +388,7 @@ def _xor_loop(machine: StartupMachine, instruction) -> tuple[int, bytes, int] | 
 
 
 def analyze_entry(image: bytes, pe: PEImage | None = None) -> EntryContext:
+    from .enigma_cpu import Budget
     from .pe_rebuild import imported_names
 
     pe = pe or PEImage.parse(image)
@@ -626,7 +399,9 @@ def analyze_entry(image: bytes, pe: PEImage | None = None) -> EntryContext:
     loader_entry = None
     visited = set()
     layers = 0
+    budget = Budget()
     for _ in range(1_000_000):
+        budget.check("startup interpretation")
         if machine.pc == loader_entry:
             metadata = (
                 machine.reg("r8")
@@ -650,6 +425,7 @@ def analyze_entry(image: bytes, pe: PEImage | None = None) -> EntryContext:
             and loader is None
             and packed is None
             and layers == 0
+            and not machine.calls
         ):
             metadata = (
                 machine.reg("r8")

@@ -43,23 +43,34 @@ def _source() -> str:
 class CudaFilter:
     def __init__(self) -> None:
         self._dll_handles = []
+        self._libraries = ()
         self._section = None
         self._prefix_data = self._cipher_data = self._flags = None
         self._closed = False
         try:
+            from .cuda_runtime import available_runtime
+
+            runtime = available_runtime()
+            if runtime is not None:
+                self._libraries = runtime.load_libraries()
+            directories = [runtime.libraries] if runtime is not None else []
+            includes = runtime.includes if runtime is not None else ()
             if os.name == "nt":
-                try:
-                    import nvidia.cuda_nvrtc
-                except ImportError:
-                    pass
-                else:
-                    for location in nvidia.cuda_nvrtc.__path__:
-                        for subdirectory in ("bin", "lib"):
-                            directory = Path(location) / subdirectory
-                            if directory.is_dir():
-                                self._dll_handles.append(
-                                    os.add_dll_directory(str(directory))
-                                )
+                import importlib
+
+                for name in ("nvidia.cuda_nvrtc", "nvidia.cuda_runtime"):
+                    try:
+                        package = importlib.import_module(name)
+                    except ImportError:
+                        continue
+                    for location in package.__path__:
+                        directories.extend(
+                            Path(location) / subdirectory
+                            for subdirectory in ("bin", "lib")
+                        )
+                for directory in dict.fromkeys(directories):
+                    if directory.is_dir():
+                        self._dll_handles.append(os.add_dll_directory(str(directory)))
             import cupy
 
             if cupy.cuda.runtime.getDeviceCount() < 1:
@@ -78,8 +89,9 @@ class CudaFilter:
             prelude = "typedef unsigned int uint; typedef unsigned char uchar;\n"
             prelude += "__device__ uint rotate(uint x, uint n) { return (x << n) | (x >> (32 - n)); }\n"
             source = prelude + source + _CRC_KERNEL
-            self.prefix = cupy.RawKernel(source, "filter", options=("--std=c++11",))
-            self.crc = cupy.RawKernel(source, "filter_crc", options=("--std=c++11",))
+            options = ("--std=c++11", *(f"--include-path={path}" for path in includes))
+            self.prefix = cupy.RawKernel(source, "filter", options=options)
+            self.crc = cupy.RawKernel(source, "filter_crc", options=options)
         except Exception:
             self.close()
             raise
@@ -131,6 +143,7 @@ class CudaFilter:
         for handle in reversed(self._dll_handles):
             handle.close()
         self._dll_handles.clear()
+        self._libraries = ()
         self._closed = True
 
 

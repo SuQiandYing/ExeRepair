@@ -2,6 +2,21 @@
 
 本目录为独立开发脚本，不作为主程序运行时入口。
 
+## 局部 CUDA 准备与隔离构建
+
+```powershell
+.\.venv\Scripts\python -m pip install -e ".[dev,cuda]"
+.\.venv\Scripts\python tools\prepare_cuda_runtime.py
+.\.venv\Scripts\python tools\build_release.py
+
+# 构建前按兼容设备准备 CUDA
+.\.venv\Scripts\python tools\build_release.py --cuda --output dist
+```
+
+`prepare_cuda_runtime.py` 共用安装命令 `exerepair-cuda` 的实现。按设备与驱动选择兼容版本，校验官方压缩包的 SHA-256 和长度，在当前环境内发布编译库、头文件和许可。支持 `--output`、`--release`、`--refresh`；无兼容设备时明确跳过。
+
+`build_release.py` 在隔离的构建环境中生成源码包和 wheel，默认写入 `dist/`，`--output` 可改目录。`--cuda` 仅准备本地组件，发行包仍只含项目模块、设备筛选代码和必要 aPLib 包。CUDA 驱动与编译组件由各机器在本地准备，环境、缓存和测试目录不进入 wheel。
+
 ## 补丁重放检查
 
 `verify_repair_dev.main(argv)` 接收 `baseline`、`modified` 与可选 `--diff`。

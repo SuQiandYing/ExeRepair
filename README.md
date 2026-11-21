@@ -10,8 +10,8 @@ ExeRepair 是用于本地 EXE 容器检查、内容提取、载荷恢复和副�
 | 只读检查 | EXE 文件 | 解析容器或匹配修复配置，不启动目标程序 | 格式版本、模式、区块数量和检查结果 |
 | 容器提取 | V1–V7 容器、相邻的必要文件 | 解析配置、恢复主程序与指定资源区块 | 主程序副本、匹配输出名的 `.cf`/`.cf.sig` 伴随文件（若存在）、按相对位置复制的资源、失败区块信息 |
 | 载荷修复 | 通过载荷流程输入校验的 EXE | 复用校验清单；无清单时隔离捕获并恢复载荷 | 含 `.repair` 节的 EXE 及差异、验证、回滚文件 |
-| Enigma 静态恢复 | 受支持的 x86/x64 Enigma PE | 追踪可达入口、投影配置、恢复节及 EVB；完整验证布局可重建 PE | 恢复节、EVB；满足重建条件时附带 EXE |
-| Enigma runtime / VM 入口 | 受保护 EXE 或已提取的 RVA 映射 runtime DLL | 独立提取 runtime、验证序列化记录并列出注册入口 | runtime DLL、入口 RVA；暂不提供 VM 代码生成 |
+| Enigma 静态恢复 | 受支持的 x86/x64 Enigma PE | 自动追踪入口和 Loader、识别完整布局、恢复导入与启动代码、重建 PE 并提取 EVB | 重建 EXE、恢复节和 EVB 文件 |
+| Enigma runtime / VM | 受保护 EXE 或已提取的 RVA 映射 runtime DLL | 独立提取、扫描入口、恢复控制流和宿主语义、优化并生成原生代码 | runtime DLL、入口 RVA、汇编列表或机器码 |
 | 原生调用修复 | 通过原生调用流程输入校验的 EXE | 静态生成带字节保护检查的跳板并重新封装引擎 | 含 `.repair` 和 `.epack` 节的 EXE 及事务文件 |
 | 光盘与安装目录兼容 | 精确配置或支持的 PE32 结构候选 | 保留打包节，通过配置或临时运行验证检查点 | 含 `.repair` 和 `.rstate` 节的 EXE 及事务文件 |
 | 桌面操作 | 拖入或选择一个 EXE | 自动选择提取或修复流程，显示状态与日志 | 与相应应用服务一致的结果 |
@@ -26,16 +26,17 @@ ExeRepair 是用于本地 EXE 容器检查、内容提取、载荷恢复和副�
 在项目根目录运行：
 
 ```powershell
-python -m pip install -e .
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -e .
 
 # 首次载荷捕获和恢复所需的可选依赖
-python -m pip install -e ".[recovery]"
+.\.venv\Scripts\python -m pip install -e ".[recovery]"
 
 # 开发测试与静态检查
-python -m pip install -e ".[dev]"
+.\.venv\Scripts\python -m pip install -e ".[dev]"
 
 # 可选机器码回归环境
-python -m pip install -e ".[dev,verification]"
+.\.venv\Scripts\python -m pip install -e ".[dev,verification]"
 ```
 
 | 依赖 / 环境 | 用途 | 何时需要 |
@@ -47,9 +48,11 @@ python -m pip install -e ".[dev,verification]"
 | NumPy、Numba | CPU 筛选与校验 | 首次载荷恢复 |
 | OpenCL 驱动 | GPU 结构筛选 | 选择 GPU 后端；驱动不由 pip 安装 |
 | Enigma 静态恢复的 NumPy、Numba | CPU section salt 候选筛选；缺少时退回有界纯 Python 校验 | 未知 section salt 的 Enigma 恢复 |
+| Capstone、Keystone | x86/x64 静态解码和原生生成 | Enigma 引导、布局与 VM 分析 |
+| CuPy、NVRTC / WGPU | 设备筛选器编译和执行 | 选择对应可选搜索后端 |
 | 内置 aPLib DLL | 引擎重压缩 | 修复流程；按 Python 位数选择 DLL |
 | pytest、Ruff | 回归与静态检查 | 开发验证 |
-| Unicorn | 隔离执行合成 x86 机器码 | 可选 `verification` 测试依赖，不参与产品运行 |
+| Unicorn | 隔离执行 x86/x64 指令与重建映像 | 可选 `verification` 测试依赖，不参与产品运行 |
 
 只读检查、容器提取和已恢复清单重放不加载运行时捕获依赖。Enigma 静态分析由项目内 Python 模块直接处理。未知 section salt 的自动搜索顺序为 CUDA → WGPU → OpenCL → Numba CPU → 有界 Python；只在设备或依赖不可用时尝试下一后端。显式设备后端失败会报错。所有命中候选均重新验证全部恢复节。
 原生调用修复不使用载荷清单、Frida 或搜索后端。
@@ -70,9 +73,12 @@ python -m venv .venv
 # 需要对应设备时再选装
 .\.venv\Scripts\python -m pip install -e ".[cuda]"
 .\.venv\Scripts\python -m pip install -e ".[wgpu]"
+
+# 按兼容设备准备当前环境内的 CUDA 组件，并校验下载摘要
+.\.venv\Scripts\python tools\prepare_cuda_runtime.py
 ```
 
-安装包只包含项目模块、设备筛选代码和现有 aPLib 发行包。设备编译在所选 Python 环境内通过可选依赖完成，不需要单独构建辅助程序。详细接口、布局 JSON 和支持边界见 [Enigma 静态分析](docs/ENIGMA_STATIC_ENGINE.md)。
+安装包包含项目模块、设备筛选代码和现有 aPLib 发行包。CUDA 准备按官方清单校验 SHA-256 与长度，只保存局部 NVRTC/builtins、头文件和许可。Windows 和 Linux 分别加载当前环境中的 DLL 或共享库。详细接口、布局 JSON 和支持边界见 [Enigma 静态分析](docs/ENIGMA_STATIC_ENGINE.md)。
 
 ### 安装目录兼容的范围
 
@@ -129,12 +135,16 @@ python -m exerepair TARGET.exe -o .\output\OUTPUT.exe --recovery-manifest .\cach
 # Enigma 自动入口、配置与 Loader 布局检查
 python -m exerepair TARGET.exe --enigma --inspect
 
-# 静态节恢复；默认发布到相邻 unpack 目录，完整验证布局才输出 EXE
+# 自动恢复和重建；默认整体发布到相邻 unpack 目录
 python -m exerepair TARGET.exe --enigma
 
 # 独立提取 runtime、列出注册 VM 入口
 python -m exerepair TARGET.exe --mode runtime -o .\output\runtime.dll
 python -m exerepair TARGET.exe --mode scan
+
+# 从 scan 结果选择入口；默认输出汇编，.bin 输出机器码
+python -m exerepair TARGET.exe --mode devirt 0x1200 -o .\output\function.asm
+python -m exerepair TARGET.exe --mode devirt 0x1200 -o .\output\function.bin
 
 # 兼容旧 API：只提供手动元数据时，恢复节和可确认的 EVB，不宣称完整重建
 python -m exerepair TARGET.exe --enigma --enigma-metadata-rva 0x2040 -o .\output\sections_only
@@ -168,7 +178,7 @@ python -m exerepair --help
 | `--disc-profile` | 无 | 显式加载外部光盘检查 JSON；必须与目标完整摘要和长度匹配 |
 | `--recovery-manifest` | 自动检查当前工作目录中的缓存 | 载荷修复清单；原生调用配置拒绝此选项 |
 | `--enigma` | 关闭 | 进入 Enigma 静态配置/节恢复；与运行、GUI、载荷清单及强制覆盖互斥 |
-| `--mode` | `unpack` | `unpack`、`runtime`、`scan`；`devirt` 保留参数兼容但当前明确报错 |
+| `--mode` | `unpack` | `unpack`、`runtime`、`scan`、`devirt`；指定后自动进入 Enigma 静态流程 |
 | `rva` | 无 | `devirt` 必填的十六进制 VM 入口 RVA；可带 `0x` 前缀 |
 | `--enigma-metadata-rva` | 自动推导 | 手动覆盖元数据位置；单独提供时保留旧版节恢复模式 |
 | `--enigma-layout` | 自动推导 | Loader 布局 JSON，可提供仅 `copies` 的投影或完整重建字段 |
@@ -177,11 +187,11 @@ python -m exerepair --help
 | `--enigma-salt` | 自动搜索 | 已知 32 位 section salt；传入后跳过候选搜索 |
 | `--work-dir` | 输出目录下 `.exerepair/<输入摘要前12位>` | 缓存、搜索游标和隔离捕获目录 |
 | `--aplib-dll` | 内置匹配架构 DLL | 显式指定压缩器库；环境变量 `EXEREPAIR_APLIB_DLL` 也可提供 |
-| `--backend` | `auto` | `auto` 优先 OpenCL，不可用时 CPU；`opencl` 不自动降级 |
+| `--backend` | `auto` | Enigma 按 CUDA、WGPU、OpenCL、CPU 选择；既有载荷修复使用 OpenCL/CPU；显式设备不自动降级 |
 | `--search-start` | `0` | 搜索起点；接受十进制或 `0x` 数值 |
 | `--search-count` | `2^32` | 搜索候选数；与起点共同满足 32 位范围限制 |
 
-Enigma 支持 `--backend auto|cuda|wgpu|cpu|opencl`，后端只负责候选筛选；配置解析、全节验证和 PE 重建共用项目内代码。显式 OpenCL 仅接受适用的压缩节前缀。`scan` 的入口列表写入 stdout，诊断写入 stderr。所有 Enigma 输出拒绝覆盖；目录通过相邻暂存目录完成后整体发布，失败清理暂存。VM 控制流恢复与代码生成尚未完成；`devirt` 会明确失败且不创建文件。
+Enigma 支持 `--backend auto|cuda|wgpu|cpu|opencl`，后端只负责候选筛选；配置解析、全节验证和 PE 重建共用项目内代码。显式 OpenCL 仅接受适用的压缩节前缀。`scan` 的入口列表和无 `-o` 的 `devirt` 汇编写入 stdout，诊断写入 stderr。所有 Enigma 输出拒绝覆盖；目录通过相邻暂存目录完成后整体发布，失败清理暂存。自动布局只能确认投影时会明确提示仅恢复节；完整布局及所有重建校验通过后输出 EXE。
 
 CLI 成功或只读检查成功返回 `0`；应用层识别、读取、提取或修复失败通常返回 `2`。
 参数解析失败也返回 `2`。GUI 返回值由其主事件循环结束后的入口返回值决定。
@@ -262,17 +272,19 @@ repaired = repairs.repair(
 )
 print(repaired.output_sha256)
 
-# Enigma 静态恢复：需要独立入口分析确认的元数据 RVA
-METADATA_RVA = 0x2040  # replace with the actual metadata RVA
+# Enigma 自动引导、布局、完整 PE 和 EVB 恢复
 enigma = EnigmaService()
-inspection = enigma.inspect("TARGET.exe", metadata_rva=METADATA_RVA)
+inspection = enigma.inspect("TARGET.exe")
 recovered = enigma.recover(
     inspection.source_path,
-    metadata_rva=inspection.metadata_rva,
     backend="auto",
     output_directory=Path("enigma-output"),
 )
-print(len(recovered.recovered_sections), len(recovered.evb_files))
+print(recovered.output_executable, len(recovered.evb_files))
+
+entries = enigma.scan("TARGET.exe")
+native = enigma.devirtualize("TARGET.exe", entries[0], output="function.bin")
+print(native.architecture, native.entries, native.relocations)
 ```
 
 上面的容器与修复示例是两条独立用例，不表示同一个输入一定同时支持两条流程。
@@ -293,25 +305,26 @@ print(len(recovered.recovered_sections), len(recovered.evb_files))
 | `exerepair/adapters/native` | [第三方发行包、架构选择与许可](exerepair/adapters/native/README.md) |
 | `exerepair/workflows` | [配置匹配、构建器和二进制补丁重放](exerepair/workflows/README.md) |
 | `exerepair/ui` | [窗口、线程、状态机与控制器](exerepair/ui/README.md) |
-| `tests` | [测试分组、合成夹具与验证范围](tests/README.md) |
-| `tools` | [离线重放验证与合成 GPU 基准](tools/README.md) |
+| `tests` | [测试分组、指令执行与验证范围](tests/README.md) |
+| `tools` | [离线重放、设备基准、CUDA 准备与隔离构建](tools/README.md) |
 
 各目录文档列出本目录模块、类字段、函数签名、作用及对应测试。
 
 ## 开发验证
 
 ```powershell
-python -m pytest -q
-python -m ruff check exerepair tests tools
-python -m compileall -q exerepair tests tools main.py
-python -m exerepair --help
-python tools\verify_repair_dev.py --help
-python tools\benchmark_recovery_dev.py --help
+.\.venv\Scripts\python -B -m pytest -q -p no:cacheprovider
+.\.venv\Scripts\python -m ruff check --no-cache exerepair tests tools
+.\.venv\Scripts\python -m exerepair --help
+.\.venv\Scripts\python tools\build_release.py
+
+# 有兼容设备时，可在构建前准备局部 CUDA 组件
+.\.venv\Scripts\python tools\build_release.py --cuda
 ```
 
 测试包括格式边界、载荷摘要、补丁重放、原文件保护、界面控制器及后端资源生命周期。
 部分机器码验证用例需要额外的 Unicorn 开发环境；具体依赖以对应测试导入为准。
-合成回归不替代实际目标程序启动、资源加载与运行回滚验收。
+指令级回归不替代实际目标程序启动、资源加载与运行回滚验收。
 
 ## 许可
 

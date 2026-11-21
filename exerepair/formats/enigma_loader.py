@@ -28,6 +28,10 @@ class RuntimeRecords:
     handlers: tuple[tuple[int, bytes], ...]
     dispatcher: bytes
     patches: tuple[int, ...]
+    record_offsets: tuple[int, ...] = ()
+    stream_offsets: tuple[int, ...] = ()
+    key: int = 0
+    header: int = 0
 
 
 def runtime_records(image: bytes) -> RuntimeRecords:
@@ -67,9 +71,8 @@ def runtime_records(image: bytes) -> RuntimeRecords:
     width = 88 if pe.bitness == 64 else 72
     if not 0 < count <= len(image) // 4:
         raise EnigmaFormatError("Invalid runtime record count")
-    records = tuple(
-        take(image, integer(image, table + index * 4), width) for index in range(count)
-    )
+    record_offsets = tuple(integer(image, table + index * 4) for index in range(count))
+    records = tuple(take(image, offset, width) for offset in record_offsets)
     start = integer(image, header + 8)
     extent = integer(image, start)
     end = start + 4 + extent
@@ -79,6 +82,7 @@ def runtime_records(image: bytes) -> RuntimeRecords:
         raise EnigmaFormatError("Invalid VM stream count")
     at = start + 12
     streams = []
+    stream_offsets = []
     roots = set()
     for _ in range(stream_count):
         rva, size = struct.unpack("<II", take(image, at, 8))
@@ -86,6 +90,7 @@ def runtime_records(image: bytes) -> RuntimeRecords:
         if rva in roots or not size or at + size > end:
             raise EnigmaFormatError("Duplicate or out-of-bounds VM stream")
         roots.add(rva)
+        stream_offsets.append(at)
         streams.append((rva, take(image, at, size)))
         at += size
     if at - start - 12 != stream_size:
@@ -125,6 +130,10 @@ def runtime_records(image: bytes) -> RuntimeRecords:
         tuple(handlers),
         dispatcher,
         tuple(patches),
+        record_offsets,
+        tuple(stream_offsets),
+        integer(image, header),
+        header,
     )
 
 
@@ -243,10 +252,9 @@ def _copy_groups(image: bytes, runtime: RuntimeRecords) -> tuple[tuple[int, int]
 
 def loader_layout(image: bytes) -> EnigmaLayout:
     runtime = runtime_records(image)
-    copies = _copy_groups(image, runtime)
-    # The projection is useful on its own for EVB extraction. Additional fields
-    # are withheld until their actual consumers have been identified.
-    return EnigmaLayout(copies)
+    from .enigma_layout import derive_layout
+
+    return derive_layout(image, runtime)
 
 
 def scan_entries(image: bytes) -> tuple[int, ...]:

@@ -38,36 +38,79 @@ class EnigmaLayout:
     machine_suffix: int | None = None
     trampoline: int | None = None
     entry_cipher: dict[str, int] | None = None
+    imports: dict[str, int] | None = None
 
     def __post_init__(self) -> None:
-        if not self.copies or any(destination < 0 or size < 0 for destination, size in self.copies):
+        if not self.copies or any(
+            destination < 0 or size < 0 for destination, size in self.copies
+        ):
             raise EnigmaFormatError("empty or negative Loader copy range")
-        for name in ("data", "relocations", "entry", "tls", "machine_suffix", "trampoline"):
+        for name in (
+            "data",
+            "relocations",
+            "entry",
+            "tls",
+            "machine_suffix",
+            "trampoline",
+        ):
             value = getattr(self, name)
             if value is not None and (not isinstance(value, int) or value < 0):
                 raise EnigmaFormatError(f"invalid Loader layout field {name}")
 
     @property
     def complete(self) -> bool:
-        return all(getattr(self, name) is not None for name in (
-            "data", "relocations", "entry", "tls", "machine_suffix", "trampoline"
-        ))
+        return all(
+            getattr(self, name) is not None
+            for name in (
+                "data",
+                "relocations",
+                "entry",
+                "tls",
+                "machine_suffix",
+                "trampoline",
+            )
+        )
 
     @classmethod
     def from_dict(cls, value: dict) -> "EnigmaLayout":
         if not isinstance(value, dict):
             raise EnigmaFormatError("Loader layout must be a JSON object")
         return cls(
-            copies=tuple((int(destination), int(size)) for destination, size in value["copies"]),
-            **{name: value.get(name) for name in (
-                "data", "relocations", "entry", "tls", "machine_suffix", "trampoline", "entry_cipher"
-            )},
+            copies=tuple(
+                (int(destination), int(size)) for destination, size in value["copies"]
+            ),
+            **{
+                name: value.get(name)
+                for name in (
+                    "data",
+                    "relocations",
+                    "entry",
+                    "tls",
+                    "machine_suffix",
+                    "trampoline",
+                    "entry_cipher",
+                    "imports",
+                )
+            },
         )
 
     def to_dict(self) -> dict:
-        return {"copies": self.copies, **{name: getattr(self, name) for name in (
-            "data", "relocations", "entry", "tls", "machine_suffix", "trampoline", "entry_cipher"
-        )}}
+        return {
+            "copies": self.copies,
+            **{
+                name: getattr(self, name)
+                for name in (
+                    "data",
+                    "relocations",
+                    "entry",
+                    "tls",
+                    "machine_suffix",
+                    "trampoline",
+                    "entry_cipher",
+                    "imports",
+                )
+            },
+        }
 
     @property
     def context_size(self) -> int:
@@ -124,7 +167,9 @@ class ImportRecord:
     iat_rva: int
 
 
-def _read_rva(data: bytes | bytearray | memoryview, pe: PEImage, rva: int, size: int) -> bytes:
+def _read_rva(
+    data: bytes | bytearray | memoryview, pe: PEImage, rva: int, size: int
+) -> bytes:
     if rva < 0 or size < 0:
         raise EnigmaFormatError("negative PE read range")
     end = rva + size
@@ -157,7 +202,7 @@ def _section_bytes(data: bytes, section) -> bytes:
     end = section.raw_offset + section.raw_size
     if end > len(data):
         raise EnigmaFormatError("section raw range exceeds the input")
-    return data[section.raw_offset:end]
+    return data[section.raw_offset : end]
 
 
 def _derive_key(data: bytes, pe: PEImage, count: int, skip_shared: bool) -> bytes:
@@ -282,7 +327,9 @@ def parse_configuration(
     if copies is not None:
         expected_tail = sum(size for _, size in copies)
         if len(plain) - at != expected_tail:
-            raise EnigmaFormatError("serialized config length disagrees with Loader layout")
+            raise EnigmaFormatError(
+                "serialized config length disagrees with Loader layout"
+            )
         size = max((destination + length for destination, length in copies), default=0)
         context_buffer = bytearray(size)
         for destination, length in copies:
@@ -299,7 +346,9 @@ def parse_configuration(
             if suffix >= len(context):
                 raise EnigmaFormatError("machine suffix outside Loader context")
             if context[suffix]:
-                raise EnigmaFormatError("machine-dependent section key suffix is not supported")
+                raise EnigmaFormatError(
+                    "machine-dependent section key suffix is not supported"
+                )
     else:
         # Unknown Loader layouts may leave a fixed serialized tail. Preserve
         # the descriptors while withholding a guessed context projection.
@@ -348,7 +397,9 @@ def stored_sections(
             if offset >= 0 and end <= len(section.ciphertext):
                 matches.append((index, offset, end))
         if len(matches) != 1:
-            raise EnigmaFormatError("bootstrap patch destination is missing or ambiguous")
+            raise EnigmaFormatError(
+                "bootstrap patch destination is missing or ambiguous"
+            )
         index, offset, end = matches[0]
         mutable = bytearray(sections[index].ciphertext)
         mutable[offset:end] = patch.bytes
@@ -356,7 +407,9 @@ def stored_sections(
     return tuple(sections)
 
 
-def decode_section(section: StoredSection, salt: int | None = None, *, filter_branches: bool = False) -> bytes:
+def decode_section(
+    section: StoredSection, salt: int | None = None, *, filter_branches: bool = False
+) -> bytes:
     descriptor = section.descriptor
     if descriptor.packed_size == 0:
         return bytes(descriptor.expanded_size)
@@ -376,7 +429,9 @@ def decode_section(section: StoredSection, salt: int | None = None, *, filter_br
         if len(packed) != descriptor.expanded_size:
             raise EnigmaFormatError("uncompressed section size mismatch")
         expanded = packed
-    return fix_branches(expanded) if filter_branches and descriptor.flags & 4 else expanded
+    return (
+        fix_branches(expanded) if filter_branches and descriptor.flags & 4 else expanded
+    )
 
 
 def verify_sections(sections: Iterable[StoredSection], salt: int | None = None) -> None:
@@ -388,7 +443,9 @@ def recover_sections(
     sections: Iterable[StoredSection], salt: int | None = None
 ) -> tuple[Recovered, ...]:
     return tuple(
-        Recovered(section.descriptor.rva, decode_section(section, salt, filter_branches=True))
+        Recovered(
+            section.descriptor.rva, decode_section(section, salt, filter_branches=True)
+        )
         for section in sections
     )
 
@@ -401,7 +458,9 @@ def _screen_matches(section: StoredSection, salt: int) -> bool:
         clear.append(cipher.byte(value))
     if descriptor.flags & 1:
         for length in (min(8, len(clear)), min(64, len(clear))):
-            if not plausible_prefix(clear[:length], len(clear), descriptor.expanded_size):
+            if not plausible_prefix(
+                clear[:length], len(clear), descriptor.expanded_size
+            ):
                 return False
     return crc32(clear) == descriptor.crc32
 
@@ -469,7 +528,7 @@ class _Cursor:
         end = self.at + size
         if size < 0 or end > len(self.data):
             raise EnigmaFormatError("truncated import record stream")
-        value = self.data[self.at:end]
+        value = self.data[self.at : end]
         self.at = end
         return value
 
@@ -522,7 +581,9 @@ def parse_import_records(
             name = cursor.name(idea)
             ordinal = None
         else:
-            ordinal = int.from_bytes(cursor.read(bitness // 8), "little") & ((1 << (bitness - 1)) - 1)
+            ordinal = int.from_bytes(cursor.read(bitness // 8), "little") & (
+                (1 << (bitness - 1)) - 1
+            )
             if ordinal > 0xFFFF:
                 raise EnigmaFormatError("invalid import ordinal")
             name = None
@@ -564,7 +625,9 @@ def engine_section(pe: PEImage, image: bytes) -> object:
     if nt + 84 > len(image):
         raise EnigmaFormatError("Loader PE header is truncated")
     image_size = struct.unpack_from("<I", image, nt + 80)[0]
-    candidates = [section for section in pe.sections if section.virtual_size == image_size]
+    candidates = [
+        section for section in pe.sections if section.virtual_size == image_size
+    ]
     if len(candidates) != 1:
         raise EnigmaFormatError("cannot uniquely locate original Loader mapping")
     return candidates[0]
@@ -596,7 +659,9 @@ def restore_recovered_sections(
         if end > len(output):
             raise EnigmaFormatError("recovered section raw range exceeds output")
         output[start : start + len(item.bytes)] = item.bytes
-        output[start + len(item.bytes) : end] = b"\0" * (section.raw_size - len(item.bytes))
+        output[start + len(item.bytes) : end] = b"\0" * (
+            section.raw_size - len(item.bytes)
+        )
     return bytes(output)
 
 

@@ -283,7 +283,7 @@ def test_scan_devirt_and_runtime_cli_routes_with_exclusive_outputs(
 def test_service_rebuilds_verified_configuration_without_helper(tmp_path):
     context = bytearray(48)
     struct.pack_into("<I", context, 0, 0x2040)
-    struct.pack_into("<I", context, 20, 0x1000)
+    struct.pack_into("<I", context, 24, 0x1000)
     image = _with_context(context)
     source = tmp_path / "protected.exe"
     source.write_bytes(image)
@@ -336,8 +336,8 @@ def test_python_pe_parser_rejects_nonempty_duplicate_rvas_and_invalid_alignment(
         PEImage.parse(mutable)
 
 
-def test_unavailable_codegen_does_not_create_an_output(tmp_path):
+def test_missing_codegen_input_does_not_create_an_output(tmp_path):
     output = tmp_path / "function.bin"
-    with pytest.raises(EnigmaFormatError, match="not implemented"):
+    with pytest.raises(FileNotFoundError):
         EnigmaService().devirtualize(tmp_path / "input.exe", 0x1000, output=output)
     assert not output.exists()

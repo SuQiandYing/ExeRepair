@@ -13,7 +13,10 @@ ExeRepair 提供独立的 Enigma 配置解析、加密 section 恢复、section 
 | `exerepair/adapters/enigma_search.py` | CUDA、WGPU、OpenCL、Numba CPU 和有界精确候选筛选，统一执行完整 section 校验 |
 | `exerepair/formats/evb.py` | EVB v1/v3 目录定位、路径检查、明文/压缩文件恢复 |
 | `exerepair/application/enigma.py` | `EnigmaService` 检查、恢复、进度通知和输出目录发布 |
-| `exerepair/cli.py` | `--enigma` 命令行入口和参数校验 |
+| `exerepair/formats/enigma_layout.py` | 自动推导投影、原生扩展和完整配置字段 |
+| `exerepair/formats/enigma_vm.py` / `enigma_codegen.py` | x86/x64 VM 控制流、优化、原生生成和启动恢复 |
+| `exerepair/formats/enigma_rebuild.py` / `pe_rebuild.py` | 导入、TLS、重定位、异常表、节重排和 PE 校验和 |
+| `exerepair/cli.py` | `unpack`、`runtime`、`scan`、`devirt` 模式和参数校验 |
 
 已有的 `exerepair/formats/enigma.py` 负责 PE、Enigma 引导层、aPLib 和引擎容器识别；上述模块负责配置、section 和 EVB 数据处理。
 
@@ -85,7 +88,7 @@ print(len(result.recovered_sections), len(result.evb_files))
 
 ## 当前边界
 
-当前可自动追踪受支持的 x86/x64 引导，并推导普通配置读取器的 copy 投影；完整字段布局仍须外部提供并通过校验。重建模块处理入口、节属性、导入表、TLS、重定位、x64 异常表与校验和；非零导入缓冲区密钥、API 转发桩及 VM 启动代码暂不支持，遇到这些情况会拒绝输出 EXE。VM 入口扫描可用，语义分析与代码生成尚未完成。检测到机器绑定标志时拒绝恢复；只提供 copy 投影时无法保证识别该标志。`sections/` 字节不等于可运行 EXE，重建结果也仍需实际程序和资源的启动验收。
+当前自动追踪受支持的 x86/x64 引导，从 Loader 的 token 与原生字段消费者推导完整布局。导入恢复支持已验证的非零缓冲区密钥、名称/序号/IAT 槽及注册的 API 转发桩。VM 扫描、控制流恢复、优化和 x86/x64 原生生成均已接通；重建处理 PE32 原生入口与 PE32+ 启动桥、节权限、导入、TLS、重定位、异常表和校验和。只能确认 copy 投影时保留节恢复结果；未知布局可外部提供并重新验证。检测到机器绑定后缀时拒绝恢复；只有投影时无法确认该字段。重建结果仍需实际程序和资源的启动验收。
 
 现有 `RepairService` 的已验证 profile 流程继续使用自己的清单、捕获和事务发布契约，`--enigma` 是独立的静态检查/恢复入口。
 

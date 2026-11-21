@@ -20,9 +20,11 @@
 
 ### Enigma 静态恢复
 
-`EnigmaService.inspect()` 读取 PE，并可在调用方提供已确认的元数据 RVA 后解析 Enigma 配置。
-`recover()` 解密配置、读取 packed sections、选择 section salt、校验所有恢复节，并在 Loader context 已知时提取 EVB 文件。
-输出目录必须不存在；恢复节写入 `sections/`，EVB 文件使用安全的相对路径写出。该服务不启动目标程序，也不调用 `RepairService` 的 profile、捕获或事务发布流程。
+`EnigmaService.inspect()` 自动分析可达入口、提取 Loader、识别布局并验证配置，也接受外部元数据 RVA、Loader 和布局。
+`recover()` 选择 section salt、校验所有恢复节并提取 EVB；完整布局时恢复导入、原生启动、TLS、重定位、异常表和 PE 校验和。
+重建 EXE、`sections/` 和 EVB 在相邻暂存目录全部写完后整体发布，失败清理暂存；输出目录必须不存在。
+`extract_runtime()`、`scan()` 和 `devirtualize()` 分别提供运行库提取、注册入口扫描及 x86/x64 汇编/机器码生成。静态服务直接处理字节，不启动输入文件。
+
 ### 单目标修复
 
 `RepairService.inspect()` 只读匹配身份并解析 PE。
@@ -57,7 +59,7 @@
 
 公开导出：`ExtractionOptions`、`ExtractionProgress`、`ExtractionResult`、`InspectionReport`、`LoadedProgram`、`PatchFailure`、`PatchInfo`、`ProgramExtractor`、`ProgramLoader`、`ContainerService`。
 
-Enigma 导出：`EnigmaInspection`、`EnigmaRecoveryResult`、`EnigmaService`。
+Enigma 导出：`EnigmaInspection`、`EnigmaRecoveryResult`、`EnigmaNativeCode`、`EnigmaService`。
 
 此文件导入/转发：`ProgramExtractor`、`LoadedProgram`、`ProgramLoader`、`ExtractionOptions`、`ExtractionProgress`、`ExtractionResult`、`InspectionReport`、`PatchFailure`、`PatchInfo`、`ContainerService`。
 
@@ -122,15 +124,22 @@ Enigma 导出：`EnigmaInspection`、`EnigmaRecoveryResult`、`EnigmaService`。
 
 ### `enigma.py`
 
-静态 Enigma 配置、section 和 EVB 恢复应用服务。
+静态 Enigma 引导、配置、VM、完整 PE 和 EVB 恢复应用服务。
 
 | 方法 / 属性签名 | 功能、结果与边界 |
 | --- | --- |
-| `EnigmaService.inspect(self, target: str | Path, *, metadata_rva: int | None=None, loader: bytes | None=None, layout: EnigmaLayout | object | Sequence[tuple[int, int]] | None=None) -> EnigmaInspection` | 只读解析 PE；提供元数据 RVA 时验证配置描述符和可选 Loader context。 |
-| `EnigmaService.recover(self, target: str | Path, *, metadata_rva: int, salt: int | None=None, backend: str='auto', search_start: int=0, search_count: int=1 << 32, loader: bytes | None=None, layout: EnigmaLayout | object | Sequence[tuple[int, int]] | None=None, output_directory: str | Path | None=None, progress: Progress | None=None) -> EnigmaRecoveryResult` | 恢复 sections 和 EVB；未知 salt 通过 OpenCL/Numba/纯 Python 适配器候选搜索；输出目录只能新建。 |
+| `EnigmaService.inspect(target, *, metadata_rva=None, loader=None, layout=None) -> EnigmaInspection` | 自动分析并验证配置，接受外部上下文。 |
+| `EnigmaService.recover(target, *, metadata_rva=None, salt=None, backend='auto', search_start=0, search_count=1 << 32, loader=None, layout=None, output_directory=None, progress=None) -> EnigmaRecoveryResult` | 校验并恢复节、EVB 和完整 PE；自动选择 CUDA/WGPU/OpenCL/CPU，整体发布输出。 |
+| `EnigmaService.loader_layout(loader) -> EnigmaLayout` | 从映射的 runtime DLL 推导并验证配置布局。 |
+| `EnigmaService.extract_runtime(target, *, output=None) -> bytes` | 自动提取 x86/x64 runtime，提供输出路径时独占创建文件。 |
+| `EnigmaService.scan(target) -> tuple[int, ...]` | 列出验证过的注册 VM 入口 RVA。 |
+| `EnigmaService.devirtualize(target, rva, *, output=None) -> EnigmaNativeCode` | 恢复 VM 图并生成原生代码；`.bin` 选择机器码，其他扩展名选择汇编列表。 |
+| `EnigmaService.inspect_pe(target) -> dict` | 返回位数、基址、入口、普通导入名称及 PE 校验和。 |
 
 `EnigmaInspection` 保存输入路径、PE 位数、映像基址、入口 RVA、节数量和配置对象。
-`EnigmaRecoveryResult` 保存内存中的 section/EVB 结果和输出目录；salt 不在 CLI 日志中打印。
+`EnigmaRecoveryResult` 保存 section/EVB、`executable` 字节和 `output_executable` 路径；投影不完整时后两项为 `None`。
+`EnigmaNativeCode` 保存架构、源入口、基址、代码 RVA、机器码、汇编、重定位、链接入口和块数量。
+
 ### `recovery.py`
 
 应用层缓存和修复发布。
