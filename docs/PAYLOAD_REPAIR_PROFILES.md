@@ -68,7 +68,7 @@ EXE 改名不影响匹配。自定义输出目录仍默认复用源目录的缓�
 | `native_call_target_type` | 否 | 设置时校验原生调用记录在 `+12` 处的寻址类型 |
 | `allow_dynamic_base` | 否 | 默认 `false`；当前输入的 ASLR 兼容已经验证时才能启用 |
 | `copy_abi` | 否 | 复制调用的寄存器、描述符偏移和返回栈清理参数 |
-| `windows_compat` | 否 | 可独立启用的目录查询回退与临时子目录；省略或 `null` 时不启用 |
+| `windows_compat` | 否 | 可独立启用的目录查询回退、临时子目录与 DPI 感知；省略或 `null` 时不启用 |
 
 每个 `payloads` 对象须包含 `source_rva`、`source_offset`、`size`、`flags`、
 `crc32`、`clear_sha256`。源 RVA 不得重复；源文件范围、对应节、完整恢复长度、
@@ -138,10 +138,16 @@ ABI 必须来自当前调用点的证据，配置验证不能证明寄存器的�
 保留设备名及无效路径段。使用 1024 个 UTF-16 单元的缓冲区，路径截断或容量不足时
 保留原环境变量。相对路径约束不对目录联接点或符号链接作物理隔离保证。
 
+`windows_compat.dpi_aware` 默认为 `false`，可单独启用。在原始入口前，从已加载的
+`user32.dll` 解析并调用 `SetProcessDPIAware`，让窗口与 GDI 桌面截图使用相同的物理像素
+坐标。这可修正旧引擎在高 DPI 缩放下把桌面、标题栏或错位画面截入转场的问题。
+启用后窗口按游戏的原生像素大小显示，不再由系统自动放大；仅对已验证有此问题的样本配置。
+模块或接口不可用时跳过调用，其他兼容选项继续执行。
+
 启动代码保持现场并转回原始自解码入口。它不修改系统 DLL、注册表或全局环境变量。
-两个选项只解决相应运行兼容问题，不补齐资源或缺失的 DLL。
+这些选项只解决相应运行兼容问题，不补齐资源或缺失的 DLL。
 旧 `windows_directory_compat=True` 仍映射为查询回退及 `.exerepair\tmp` 临时目录；
-新配置使用 `WindowsRuntimeCompat` 将两项独立设置。
+新配置使用 `WindowsRuntimeCompat` 将各项独立设置。
 
 ## 字段模板与 API
 
@@ -192,7 +198,8 @@ ABI 必须来自当前调用点的证据，配置验证不能证明寄存器的�
   },
   "windows_compat": {
     "directory_query": true,
-    "temp_subdirectory": ".exerepair/tmp"
+    "temp_subdirectory": ".exerepair/tmp",
+    "dpi_aware": true
   }
 }
 ```

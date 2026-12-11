@@ -13,18 +13,21 @@ from exerepair.workflows.directory_compat import build_directory_compat
 
 def _verify_directory_compat(flags, relocated=False, wrong_slot=False, native_status=0xC0000010,
                              directory=True, temp=".exerepair\\tmp", directory_ok=True,
-                             game_path="Q:\\games\\任意程序.exe", filename_truncated=False):
+                             game_path="Q:\\games\\任意程序.exe", filename_truncated=False,
+                             dpi=False, user32_loaded=True, dpi_export=True, dpi_result=1):
     import unicorn
     from unicorn import x86_const as r
 
     uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
     code_base = 0x18000000 if relocated else 0x10000000
     stack, peb, ldr, kb, nt = 0x20000000, 0x30000000, 0x30001000, 0x40000000, 0x50000000
+    user32 = 0x60000000
     stop = code_base - 0x2000
     for address, size in ((0, 0x1000), (code_base - 0x2000, 0x4000), (stack, 0x8000),
-                          (peb, 0x4000), (kb, 0x5000), (nt, 0x5000)):
+                          (peb, 0x4000), (kb, 0x5000), (nt, 0x5000), (user32, 0x5000)):
         uc.mem_map(address, size)
-    code = build_directory_compat(0x3000, 0x1000, options=WindowsRuntimeCompat(directory, temp))
+    code = build_directory_compat(0x3000, 0x1000,
+                                  options=WindowsRuntimeCompat(directory, temp, dpi_aware=dpi))
     uc.mem_write(code_base, code.data)
 
     def u32(address, value):
@@ -52,6 +55,7 @@ def _verify_directory_compat(flags, relocated=False, wrong_slot=False, native_st
     apis = module(kb, ["VirtualProtect", "GetModuleFileNameW", "CreateDirectoryW",
                        "GetFileAttributesW", "SetEnvironmentVariableW"])
     nt_apis = module(nt, ["NtQueryDirectoryFile", "NtQueryDirectoryFileEx"])
+    user32_apis = module(user32, ["SetProcessDPIAware"] if dpi_export else [])
     u32(kb + 0x180, 0x1600)
     uc.mem_write(kb + 0x1600, struct.pack("<5I", 0x1700, 0, 0, 0x16C0, 0x1780))
     uc.mem_write(kb + 0x16C0, b"ntdll.dll\0")
@@ -63,10 +67,12 @@ def _verify_directory_compat(flags, relocated=False, wrong_slot=False, native_st
     u32(peb + 0x0C, ldr)
     head = ldr + 0x14
     u32(head, ldr + 0x100)
-    for record, next_record, base, name, text in (
-        (ldr + 0x100, ldr + 0x200, kb, "KERNELBASE.DLL", ldr + 0x300),
-        (ldr + 0x200, head, nt, "ntdll.dll", ldr + 0x400),
-    ):
+    modules = [(kb, "KERNELBASE.DLL"), (nt, "ntdll.dll")]
+    if user32_loaded:
+        modules.append((user32, "USER32.dll"))
+    for index, (base, name) in enumerate(modules):
+        record, text = ldr + 0x100 * (index + 1), ldr + 0x500 + 0x100 * index
+        next_record = record + 0x100 if index + 1 < len(modules) else head
         u32(record, next_record)
         u32(record + 0x10, base)
         uc.mem_write(record + 0x24, struct.pack("<HH", len(name) * 2, len(name) * 2 + 2))
@@ -74,7 +80,7 @@ def _verify_directory_compat(flags, relocated=False, wrong_slot=False, native_st
         uc.mem_write(text, (name + "\0").encode("utf-16le"))
 
     calls = []
-    exports = {address: name for name, address in {**apis, **nt_apis}.items()}
+    exports = {address: name for name, address in {**apis, **nt_apis, **user32_apis}.items()}
 
     def text(address):
         chars = bytearray()
@@ -90,13 +96,18 @@ def _verify_directory_compat(flags, relocated=False, wrong_slot=False, native_st
         name = exports[address]
         counts = {"VirtualProtect": 4, "GetModuleFileNameW": 3, "CreateDirectoryW": 2,
                   "GetFileAttributesW": 1, "SetEnvironmentVariableW": 2,
-                  "NtQueryDirectoryFile": 11, "NtQueryDirectoryFileEx": 10}
+                  "NtQueryDirectoryFile": 11, "NtQueryDirectoryFileEx": 10,
+                  "SetProcessDPIAware": 0}
         sp = uc.reg_read(r.UC_X86_REG_ESP)
         values = struct.unpack(f"<{counts[name] + 1}I", bytes(uc.mem_read(sp, (counts[name] + 1) * 4)))
         return_address, args = values[0], values[1:]
         calls.append((name, args))
         result = 1
-        if name == "VirtualProtect":
+        if name == "SetProcessDPIAware":
+            result = dpi_result
+            uc.reg_write(r.UC_X86_REG_ECX, 0xBAD001)
+            uc.reg_write(r.UC_X86_REG_EDX, 0xBAD002)
+        elif name == "VirtualProtect":
             u32(args[3], 2)
         elif name == "GetModuleFileNameW":
             uc.mem_write(args[1], (game_path + "\0").encode("utf-16le"))
@@ -122,6 +133,7 @@ def _verify_directory_compat(flags, relocated=False, wrong_slot=False, native_st
     for register, value in saved.items():
         uc.reg_write(register, value)
     uc.emu_start(code_base, stop, count=50000)
+    assert uc.reg_read(r.UC_X86_REG_EIP) == stop
     for register, value in saved.items():
         assert uc.reg_read(register) == value
     slot = struct.unpack("<I", bytes(uc.mem_read(kb + 0x1780, 4)))[0]
@@ -129,6 +141,9 @@ def _verify_directory_compat(flags, relocated=False, wrong_slot=False, native_st
     assert sum(name == "VirtualProtect" for name, _ in calls) == (0 if wrong_slot or not directory else 2)
     expected_temp = temp is not None and directory_ok and not filename_truncated
     assert sum(name == "SetEnvironmentVariableW" for name, _ in calls) == (2 if expected_temp else 0)
+    assert sum(name == "SetProcessDPIAware" for name, _ in calls) == int(dpi and user32_loaded and dpi_export)
+    if dpi and user32_loaded and dpi_export:
+        assert calls[0] == ("SetProcessDPIAware", ())
     if wrong_slot or not directory:
         return
 
@@ -182,6 +197,30 @@ def test_windows_compat_preserves_native_results_and_independent_temp_policy(val
     )], capture_output=True, check=False)
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     assert not result.stderr, result.stderr.decode(errors="replace")
+
+
+@pytest.mark.parametrize("values", [
+    {"dpi": True}, {"dpi": True, "relocated": True},
+    {"dpi": True, "directory": False, "temp": None},
+    {"dpi": True, "directory": False, "temp": "cache/tmp"},
+    {"dpi": True, "user32_loaded": False}, {"dpi": True, "dpi_export": False},
+    {"dpi": True, "dpi_result": 0},
+])
+def test_dpi_startup_preserves_abi_and_other_compatibility_options(values):
+    if any(importlib.util.find_spec(name) is None for name in ("unicorn", "keystone")):
+        pytest.skip("optional native code verification dependencies not installed")
+    result = subprocess.run([sys.executable, "-B", "-c", (
+        "from tests.test_directory_compat import _verify_directory_compat; "
+        f"_verify_directory_compat(3, **{values!r})"
+    )], capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    assert not result.stderr, result.stderr.decode(errors="replace")
+
+
+@pytest.mark.parametrize("value", [0, 1, "true", None])
+def test_dpi_policy_requires_boolean(value):
+    with pytest.raises(RecoveryError, match="布尔值"):
+        build_directory_compat(0x3000, 0x1000, options=WindowsRuntimeCompat(dpi_aware=value))
 
 
 @pytest.mark.parametrize("path", ["", ".", "../tmp", "cache/../tmp", "C:\\tmp", "\\tmp",

@@ -1,4 +1,4 @@
-"""Process-local PE32 directory-query and temporary-path compatibility."""
+"""Process-local PE32 directory, temporary-path and DPI compatibility."""
 from __future__ import annotations
 
 import struct
@@ -25,6 +25,8 @@ def _literal(name: str, value: str, *, wide: bool = False) -> str:
 def validate_windows_compat(options: WindowsRuntimeCompat) -> tuple[str, ...]:
     if type(options.directory_query) is not bool:
         raise RecoveryError("Windows 目录查询选项必须是布尔值")
+    if type(options.dpi_aware) is not bool:
+        raise RecoveryError("Windows DPI 感知选项必须是布尔值")
     value = options.temp_subdirectory
     if value is None:
         return ()
@@ -139,11 +141,11 @@ def build_directory_compat(
     """Keep native queries; retry only a legacy virtual-handle failure.
 
     Extended query flags and every other NTSTATUS retain native semantics.
-    Temporary paths are an independent, explicitly configured option.
+    Temporary paths and process DPI awareness are independent opt-in options.
     """
     options = options or WindowsRuntimeCompat(True, ".exerepair\\tmp")
     parts = validate_windows_compat(options)
-    if not options.directory_query and not parts:
+    if not options.directory_query and not parts and not options.dpi_aware:
         raise RecoveryError("Windows 兼容入口至少需要一个启用的选项")
     try:
         from keystone import KS_ARCH_X86, KS_MODE_32, Ks, KsError
@@ -154,6 +156,19 @@ def build_directory_compat(
     if not 0 <= code_rva < 0x100000000 or not 0 <= original_entry_rva < 0x100000000:
         raise RecoveryError("Windows 目录兼容入口超出 PE32 地址范围")
     original_relative = (original_entry_rva - code_rva) & 0xFFFFFFFF
+    # Desktop captures must use the same physical coordinates as the window.
+    dpi_setup = """
+        lea edx, [ebx + user32_name]
+        call find_module
+        test eax, eax
+        jz dpi_done
+        lea edx, [ebx + dpi_name]
+        call find_export
+        test eax, eax
+        jz dpi_done
+        call eax
+    dpi_done:
+    """ if options.dpi_aware else ""
     directory_setup = """
         mov eax, [ebp - 4]
         lea edx, [ebx + protect_name]
@@ -284,6 +299,7 @@ def build_directory_compat(
         sub ebx, entry_base
         mov ebp, esp
         sub esp, 0x880
+        {dpi_setup}
         lea edx, [ebx + kernelbase_name]
         call find_module
         test eax, eax
@@ -478,6 +494,8 @@ def build_directory_compat(
         ("environment_name", "SetEnvironmentVariableW", False),
         ("temp_name", "TEMP", True), ("tmp_name", "TMP", True),
     )
+    if options.dpi_aware:
+        literals += (("user32_name", "user32.dll", False), ("dpi_name", "SetProcessDPIAware", False))
     source += "\n".join(_literal(name, value, wide=wide) for name, value, wide in (*literals, *temp_literals))
     source += f"\n.long {'query_adapter' if options.directory_query else '0'}, find_module, find_export, find_import\n"
     try:

@@ -16,6 +16,7 @@ from exerepair.domain.recovery import (
     PayloadSpec,
     RecoveredPayload,
     RecoveryError,
+    WindowsRuntimeCompat,
 )
 from exerepair.formats.enigma import PEImage, bcj_transform
 from exerepair.ui.viewmodel import ConsoleController, WorkflowKind
@@ -100,6 +101,42 @@ def test_external_payload_config_builds_at_another_image_base_without_registrati
     assert report["external_profile"] == str(config)
     assert report["runtime_copy_abi"]["destination_register"] == "esi"
     assert report["runtime_launch_verified"] is False
+
+
+@pytest.mark.parametrize("dpi", [False, True])
+def test_external_dpi_policy_round_trips_and_installs_an_independent_entry(external, dpi):
+    _, config, _, original, profile, payloads = external
+    windows = WindowsRuntimeCompat(dpi_aware=dpi)
+    data = repair_profile_document(replace(profile, windows_compat=windows))
+    config.write_text(json.dumps(data), encoding="utf-8")
+    loaded = load_repair_profile(config)
+    assert loaded.windows_compat == windows
+    built = build_repair(original, loaded, payloads, literal_stream)
+    pe = PEImage.parse(built.data)
+    report = built.report
+    assert report["windows_dpi_aware_enabled"] is dpi
+    assert report["dpi_awareness_policy"] == ("system-aware-before-original-entry" if dpi else None)
+    assert report["windows_directory_compat_enabled"] is False
+    assert report["runtime_temp_scope"] is None
+    assert (pe.entry_rva != PEImage.parse(original).entry_rva) is dpi
+
+
+def test_external_legacy_windows_policy_defaults_to_dpi_unaware(external):
+    _, config, _, _, profile, _ = external
+    data = repair_profile_document(profile)
+    data["windows_compat"] = {"directory_query": True, "temp_subdirectory": ".exerepair/tmp"}
+    config.write_text(json.dumps(data), encoding="utf-8")
+    assert load_repair_profile(config).windows_compat.dpi_aware is False
+
+
+@pytest.mark.parametrize("value", [0, 1, "true", None])
+def test_external_dpi_policy_requires_boolean(external, value):
+    _, config, _, _, profile, _ = external
+    data = repair_profile_document(profile)
+    data["windows_compat"] = {"dpi_aware": value}
+    config.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(RecoveryError, match="布尔值"):
+        load_repair_profile(config)
 
 
 def test_external_payload_config_rejects_wrong_identity_before_compressor_and_publication(external, tmp_path):

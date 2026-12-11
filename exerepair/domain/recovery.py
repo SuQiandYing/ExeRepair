@@ -43,6 +43,7 @@ class GuardedEngineEdit:
 class WindowsRuntimeCompat:
     directory_query: bool = False
     temp_subdirectory: str | None = None
+    dpi_aware: bool = False
 
 
 @dataclass(frozen=True, slots=True)
