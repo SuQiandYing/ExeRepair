@@ -15,6 +15,9 @@
 `ContainerFlags` 是位组合，格式化时未知位以数值保留。零值也显示数值。
 `PayloadSpec.source_rva` 与 `source_offset` 分别是映像地址与文件地址；
 `size`、`crc32`、`clear_sha256` 是恢复载荷需匹配的条件。
+`RuntimeCopyABI` 描述寄存器、描述符 DWORD 偏移和两种返回栈清理；
+`GuardedEngineEdit` 描述原字节受保护的锚点修改；`WindowsRuntimeCompat`
+将目录查询回退与 EXE 相对临时子目录分开。这些类型及 `RepairProfile` 可从公共 API 导入。
 `NativeCallProfile` 不启用载荷恢复；其 `payloads` 固定为空，不作为初始化参数。
 `DiscCheckProfile` 同样没有载荷；其入口保护字节、模块映像大小、调用方保护、
 标量返回尾声及成功字段均属于精确输入身份，不按文件名或邻近版本复用。
@@ -239,6 +242,34 @@
 | `crc32` | `int` | `必填` | 完整恢复字节预期CRC |
 | `clear_sha256` | `str` | `必填` | 完整恢复字节预期SHA256 |
 
+#### `RuntimeCopyABI`
+
+| 字段 | 类型 | 默认 | 含义 |
+| --- | --- | --- | --- |
+| `descriptor_register` | `str` | `"ebx"` | 描述符输入寄存器 |
+| `destination_register` | `str` | `"esi"` | 复制目标输入寄存器 |
+| `source_rva_offset` | `int` | `16` | 描述符中源 RVA 的 DWORD 偏移 |
+| `size_offset` | `int` | `8` | 描述符中复制长度的 DWORD 偏移 |
+| `copy_stack_bytes` | `int` | `0` | 复制 helper 的 RET N |
+| `noop_stack_bytes` | `int` | `8` | 第二个调用的 RET N |
+
+#### `GuardedEngineEdit`
+
+| 字段 | 类型 | 默认 / 初始化 | 含义 |
+| --- | --- | --- | --- |
+| `location` | `int` | 必填 | 引擎偏移或 VM 索引，由锚点解释 |
+| `expected`、`replacement` | `bytes` | 必填 | 原字节及等长替换字节 |
+| `symbol` | `str` | 必填 | 修改记录说明 |
+| `anchor` | `str` | `"engine"` | `engine`、`vm_record` 或 `vm_table` |
+| `displacement` | `int` | `0` | 锚点内字节偏移 |
+
+#### `WindowsRuntimeCompat`
+
+| 字段 | 类型 | 默认 | 含义 |
+| --- | --- | --- | --- |
+| `directory_query` | `bool` | `False` | 启用原生优先的旧虚拟句柄查询回退 |
+| `temp_subdirectory` | `str &#124; None` | `None` | EXE 目录下的相对临时目录；可独立启用 |
+
 #### `RepairProfile`
 
 | 字段 | 类型 | 默认 / 初始化 | 含义 |
@@ -268,6 +299,12 @@
 | `dispatch_rva` | `int` | 版本相关 | 引擎 VM 调度入口相对地址 |
 | `dispatch_global_rva` | `int` | 版本相关 | 调度入口引用的引擎全局相对地址 |
 | `options_index` | `int` | 版本相关 | 载荷选项 VM 索引 |
+| `preserve_predicate` | `bool` | `False` | 使用明确引擎编辑，保留原谓词 |
+| `engine_edits` | `tuple[GuardedEngineEdit &#124; tuple[int, bytes, bytes, str], ...]` | `()` | 有字节保护的引擎修改；兼容旧四元组 |
+| `copy_destination_register` | `str` | `"esi"` | 旧复制目标选项 |
+| `windows_directory_compat` | `bool` | `False` | 旧目录开关，启用时包含默认临时子目录 |
+| `copy_abi` | `RuntimeCopyABI &#124; None` | `None` | 新复制约定；为空时解析旧选项 |
+| `windows_compat` | `WindowsRuntimeCompat &#124; None` | `None` | 新独立兼容选项；为空时解析旧开关 |
 
 #### `NativeCallProfile`
 

@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import hashlib
+import struct
 
 from ..domain.recovery import (
-    DiscCheckProfile, NativeCallProfile, PayloadSpec, PortableSetupProfile,
-    RecoveryError, RepairProfile,
+    DiscCheckProfile, GuardedEngineEdit, NativeCallProfile, PayloadSpec, PortableSetupProfile,
+    RecoveryError, RepairProfile, RuntimeCopyABI, WindowsRuntimeCompat,
 )
 from .disc_discovery import discover_disc_candidate
 from .native_discovery import discover_native_static
@@ -110,6 +111,76 @@ ENIGMA_PE32_1_31_1606E39F = RepairProfile(
                     "2c0756d91b765073d62a0425ff896348e3079cddb418032e9f8196f31d92bc24"),
         PayloadSpec(4046848, 1132544, 18886, 11, 3209226809,
                     "6aa4863b9305a9221f01779b118b596b9bca9660f6d322d0c451e608e610891d"),
+    ),
+)
+_MAJOU_MODAL = (
+    0x60, 0, 0, 0x8D, 0x27, 0, 0x202000, 0xEC,
+    0x8F, 0, 0, 0x2000, 0x5E1873, 0, 0, 0, 0, 0,
+)
+_MAJOU_MODAL_RETURN = (
+    0x60, 0, 0, 0x90, 0, 0, 0x2000, 0x3858,
+    0x8F, 0, 0, 0x2000, 0x5E1873, 0, 0, 0, 0, 0,
+)
+ENIGMA_PE32_1_31_MAJOU = RepairProfile(
+    name="enigma-pe32-1.31-majou-8633035bf8ea",
+    baseline_sha256="8633035bf8ea0fae40a0f166475c9553e5f3e7199f32c4093c91af7424158557",
+    baseline_size=14949328,
+    engine_sha256="7d380fe916f9478dc2c327d48d79e77aa6fee0b6a461bd18b997c59a7f3a2eac",
+    engine_base_delta=0x13E000,
+    vm_table_offset=0x6909D2,
+    vm_table_count=29373,
+    dialog_index=None,
+    dialog_destination=None,
+    predicate_index=0x6675,
+    true_index=0x6659,
+    predicate_record_offset=0x681B9A,
+    true_record_offset=0x681912,
+    ksa_index=0x209F,
+    prga_index=0x20A6,
+    ksa_operand=0x4C378,
+    prga_operand=0x4C2B4,
+    native_call_target_type=0x90,
+    allow_dynamic_base=True,
+    dispatch_rva=0x145AFE,
+    dispatch_global_rva=0x1CC8A4,
+    preserve_predicate=True,
+    copy_destination_register="edi",
+    windows_directory_compat=True,
+    copy_abi=RuntimeCopyABI(destination_register="edi"),
+    windows_compat=WindowsRuntimeCompat(directory_query=True, temp_subdirectory=".exerepair\\tmp"),
+    engine_edits=(
+        GuardedEngineEdit(0x6659, struct.pack("<18I", *_MAJOU_MODAL),
+                          struct.pack("<18I", *_MAJOU_MODAL_RETURN),
+                          "registration modal CALL -> existing native return", anchor="vm_record"),
+        GuardedEngineEdit(0x6B2F, struct.pack("<I", 0x2C), struct.pack("<I", 0x2B),
+                          "VM[0x6b2f] repaired-image integrity -> success continuation", anchor="vm_record"),
+        GuardedEngineEdit(0x6B18, struct.pack("<I", 0x6B1F), struct.pack("<I", 0x6B19),
+                          "VM[0x6b18] preserve original import-key initialization",
+                          anchor="vm_record", displacement=28),
+        GuardedEngineEdit(0x488264, bytes.fromhex("6dcc968b5903693e"), bytes.fromhex("6dccfc11279e77a1"),
+                          "primary startup cancellation -> fallthrough"),
+        GuardedEngineEdit(0x2BD4, struct.pack("<I", 0x5E6B8E), struct.pack("<I", 0x62ED2A),
+                          "VM table[0x2bd4] registration tail -> existing epilogue", anchor="vm_table"),
+        GuardedEngineEdit(0x2BF4, struct.pack("<I", 0x5E6B8E), struct.pack("<I", 0x62ED2A),
+                          "VM table[0x2bf4] registration tail -> existing epilogue", anchor="vm_table"),
+        (0xFC984, bytes.fromhex("0f84ac000000"), bytes.fromhex("e9ad00000090"),
+         "runtime integrity branch 1 -> success continuation"),
+        (0xFC9DA, bytes.fromhex("755a"), bytes.fromhex("eb5a"),
+         "runtime integrity branch 2 -> success continuation"),
+        (0xFCA28, bytes.fromhex("750c"), bytes.fromhex("eb0c"),
+         "runtime integrity branch 3 -> success continuation"),
+    ),
+    payloads=(
+        PayloadSpec(0x1000, 1024, 345728, 15, 4079772167,
+                    "b070c4ba61c5ac5a301559185bdcaed02b6d14a422db1da837f7ff85ee110b60"),
+        PayloadSpec(0xBD000, 347136, 34578, 11, 756066106,
+                    "98293673fe44e6b4eb62cfc3e014027824ff034b9fe13dfa246673f315845ec6"),
+        PayloadSpec(0xE2000, 381952, 2141, 11, 301024664,
+                    "e17a90bb4de16c5aacb320c0d754873d4c89e6704bcc7c64384992a3f865258b"),
+        PayloadSpec(0xFC000, 384512, 33, 11, 1108647860,
+                    "7901d18f7234eddbdfd660b0609eec3827f200c25e765174fc2568a1412a94d7"),
+        PayloadSpec(0x115000, 385024, 42810, 11, 1855964777,
+                    "a4bd2512e1f2499a2dfaa26206835881d2f1674f9a3cb4f6870c0700bcf8b65c"),
     ),
 )
 NATIVE_CALL_X86_V1 = NativeCallProfile(
@@ -255,6 +326,7 @@ PROFILES = (
     ENIGMA_PE32_ZERO,
     ENIGMA_PE32_1_31_DYNAMIC_BASE,
     ENIGMA_PE32_1_31_1606E39F,
+    ENIGMA_PE32_1_31_MAJOU,
     NATIVE_CALL_X86_V1,
     NATIVE_CALL_X86_V2,
     DISC_CHECK_X86_V1,

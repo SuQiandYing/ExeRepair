@@ -9,7 +9,7 @@ ExeRepair 是用于本地 EXE 容器检查、内容提取、载荷恢复和副�
 | --- | --- | --- | --- |
 | 只读检查 | EXE 文件 | 解析容器或匹配修复配置，不启动目标程序 | 格式版本、模式、区块数量和检查结果 |
 | 容器提取 | V1–V7 容器、相邻的必要文件 | 解析配置、恢复主程序与指定资源区块 | 主程序副本、匹配输出名的 `.cf`/`.cf.sig` 伴随文件（若存在）、按相对位置复制的资源、失败区块信息 |
-| 载荷修复 | 通过载荷流程输入校验的 EXE | 复用校验清单；无清单时隔离捕获并恢复载荷 | 含 `.repair` 节的 EXE 及差异、验证、回滚文件 |
+| 载荷修复 | 内置或显式 JSON 配置通过校验的 EXE | 按配置定位 VM 修改、复制 ABI 和运行兼容；复用恢复清单，已支持的内置配置可捕获 | 含 `.repair` 节的 EXE 及差异、验证、回滚文件 |
 | Enigma 静态恢复 | 受支持的 x86/x64 Enigma PE | 自动追踪入口和 Loader、识别完整布局、恢复导入与启动代码、重建 PE 并提取 EVB | 重建 EXE、恢复节和 EVB 文件 |
 | Enigma runtime / VM | 受保护 EXE 或已提取的 RVA 映射 runtime DLL | 独立提取、扫描入口、恢复控制流和宿主语义、优化并生成原生代码 | runtime DLL、入口 RVA、汇编列表或机器码 |
 | 原生调用修复 | 通过原生调用流程输入校验的 EXE | 静态生成带字节保护检查的跳板并重新封装引擎 | 含 `.repair` 和 `.epack` 节的 EXE 及事务文件 |
@@ -26,6 +26,11 @@ ExeRepair 是用于本地 EXE 容器检查、内容提取、载荷恢复和副�
 在项目根目录运行：
 
 ```powershell
+# 安装到当前选用的 Python 环境；源码不需要自带 .venv
+python -m pip install -e .
+python main.py
+
+# 需要独立开发环境时再创建 .venv
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e .
 
@@ -39,6 +44,14 @@ python -m venv .venv
 .\.venv\Scripts\python -m pip install -e ".[dev,verification]"
 ```
 
+基础安装包含 `keystone-engine`，用于 Windows 兼容入口的机器码生成，
+不再要求为了已恢复清单的重建而安装完整 recovery 扩展。
+直接运行或双击 `main.py` 时，入口会在从系统 Python 启动的情况下优先使用
+本项目已有的 `.venv`；已激活其他虚拟环境时保留当前选择。
+没有项目 `.venv` 时直接使用当前 Python，基础安装同样支持生成兼容副本。
+发布源码无需包含 `.venv`；依赖由 `pyproject.toml` 声明并在安装时解析。
+入口不会安装依赖或改写全局 Python 环境。首次使用按上面的命令安装到所选环境。
+
 | 依赖 / 环境 | 用途 | 何时需要 |
 | --- | --- | --- |
 | Windows | 桌面交互、原生 DLL、运行时捕获 | 完整产品流程 |
@@ -48,7 +61,7 @@ python -m venv .venv
 | NumPy、Numba | CPU 筛选与校验 | 首次载荷恢复 |
 | OpenCL 驱动 | GPU 结构筛选 | 选择 GPU 后端；驱动不由 pip 安装 |
 | Enigma 静态恢复的 NumPy、Numba | CPU section salt 候选筛选；缺少时退回有界纯 Python 校验 | 未知 section salt 的 Enigma 恢复 |
-| Capstone、Keystone | x86/x64 静态解码和原生生成 | Enigma 引导、布局与 VM 分析 |
+| Capstone、Keystone | x86/x64 静态解码和原生生成；Keystone 也生成 Windows 兼容入口 | Keystone 属于基础依赖；Capstone 用于可选 Enigma 分析 |
 | CuPy、NVRTC / WGPU | 设备筛选器编译和执行 | 选择对应可选搜索后端 |
 | 内置 aPLib DLL | 引擎重压缩 | 修复流程；按 Python 位数选择 DLL |
 | pytest、Ruff | 回归与静态检查 | 开发验证 |
@@ -105,6 +118,17 @@ python -m exerepair .\game\TARGET.exe -o .\output\TARGET_crack.exe `
 已有恢复清单时可用 `--recovery-manifest .\.exerepair\target\recovered-payloads.json`
 跳过捕获和搜索；清单会在重放前重新计算每个文件的 CRC32 与 SHA-256。
 
+### 可配置的载荷适配
+
+可通过 `--repair-profile` 加载已验证的外部 JSON，不需要为每个输入修改工具源码。
+配置统一描述 VM 表及记录修改、描述符寄存器和字段布局、复制目标寄存器、RET N
+栈清理，以及独立的 Windows 目录查询回退和临时子目录。构建器支持不同 PE32 首选
+基址，继续核对输入身份、原字节、PE 范围、压缩容量及补丁重放。
+
+外部配置须配合已验证的恢复清单，不自动捕获未知输入。
+适配范围、字段模板及 Python 导出接口见
+[可配置的载荷修复](docs/PAYLOAD_REPAIR_PROFILES.md)。
+
 ## 快速使用
 
 以下命令中的文件名及相对目录是示例输入，应替换为实际文件。
@@ -125,6 +149,10 @@ python -m exerepair TARGET.exe
 
 # 使用自行验证的通用光盘检查配置，不修改工具的内置配置表
 python -m exerepair TARGET.exe --disc-profile .\local-profile.json -o .\output\OUTPUT.exe
+
+# 使用自行验证的载荷修复计划及恢复清单
+python -m exerepair TARGET.exe --repair-profile .\repair-profile.json `
+  --recovery-manifest .\cache\recovered-payloads.json -o .\output\OUTPUT.exe
 
 # 指定独立输出和恢复缓存
 python -m exerepair TARGET.exe -o .\output\OUTPUT.exe --work-dir .\cache
@@ -176,6 +204,7 @@ python -m exerepair --help
 | `--gui` | 关闭 | 进入 GUI；可携带初始输入文件 |
 | `--force` | 关闭 | 仅修复事务使用，允许替换不同的已存在产物 |
 | `--disc-profile` | 无 | 显式加载外部光盘检查 JSON；必须与目标完整摘要和长度匹配 |
+| `--repair-profile` | 无 | 显式加载外部载荷修复 JSON；校验身份、VM 修改和复制 ABI；与光盘、Enigma、运行模式互斥 |
 | `--recovery-manifest` | 自动检查当前工作目录中的缓存 | 载荷修复清单；原生调用配置拒绝此选项 |
 | `--enigma` | 关闭 | 进入 Enigma 静态配置/节恢复；与运行、GUI、载荷清单及强制覆盖互斥 |
 | `--mode` | `unpack` | `unpack`、`runtime`、`scan`、`devirt`；指定后自动进入 Enigma 静态流程 |
@@ -197,6 +226,7 @@ CLI 成功或只读检查成功返回 `0`；应用层识别、读取、提取或
 参数解析失败也返回 `2`。GUI 返回值由其主事件循环结束后的入口返回值决定。
 外部光盘配置可随 `--gui` 指定；字段、适用边界与示例见
 [光盘检查流程](docs/DISC_CHECK_REPAIR.md#外部配置)。
+外部载荷配置也可随 `--gui` 指定，并使用相同的恢复清单和发布服务。
 
 ## 桌面流程
 
@@ -271,6 +301,14 @@ repaired = repairs.repair(
     manifest=Path("cache") / "recovered-payloads.json",
 )
 print(repaired.output_sha256)
+
+# 已验证的外部载荷计划，不向内置配置表注册
+repaired = repairs.repair(
+    "TARGET.exe",
+    Path("output") / "OUTPUT.exe",
+    repair_profile=Path("repair-profile.json"),
+    manifest=Path("cache") / "recovered-payloads.json",
+)
 
 # Enigma 自动引导、布局、完整 PE 和 EVB 恢复
 enigma = EnigmaService()

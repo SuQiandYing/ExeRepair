@@ -19,7 +19,9 @@ from exerepair.adapters.aplib import ARCHIVE_SHA256
 from exerepair.adapters.runtime_capture import _capture_config
 from exerepair.application import recovery
 from exerepair.application.recovery import RepairService, load_payload_manifest, save_payload_manifest
-from exerepair.domain.recovery import PayloadSpec, RecoveredPayload, RecoveryError, RepairProfile
+from exerepair.domain.recovery import (
+    GuardedEngineEdit, PayloadSpec, RecoveredPayload, RecoveryError, RepairProfile, RuntimeCopyABI,
+)
 from exerepair.formats.enigma import PEImage, bcj_transform
 from exerepair.workflows.profiles import ENIGMA_PE32_1_31_DYNAMIC_BASE, identify_profile
 from exerepair.workflows.repair import (
@@ -112,6 +114,74 @@ def test_patch_gate_preserves_legacy_dialog_branch_when_configured():
     engine, profile = gate_fixture(with_dialog=True)
     _changed, edits = patch_gate(engine, profile)
     assert any("JZ -> JMP" in row["symbol"] for row in edits)
+
+
+def test_explicit_engine_edits_preserve_pointer_returning_predicate():
+    engine, profile = gate_fixture()
+    profile = replace(profile, preserve_predicate=True,
+                      engine_edits=((0x330, b"\0", b"\1", "synthetic continuation"),))
+    changed, edits = patch_gate(engine, profile)
+    assert changed[profile.predicate_record_offset:profile.predicate_record_offset + 72] == (
+        engine[profile.predicate_record_offset:profile.predicate_record_offset + 72]
+    )
+    assert changed[profile.vm_table_offset:profile.vm_table_offset + 16] == (
+        engine[profile.vm_table_offset:profile.vm_table_offset + 16]
+    )
+    assert changed[0x330] == 1
+    assert len(edits) == 1
+
+
+@pytest.mark.parametrize("kind", ["empty", "guard", "length", "overlap", "range"])
+def test_explicit_engine_edits_reject_inexact_configuration(kind):
+    engine, profile = gate_fixture()
+    edits = ((0x330, b"\0", b"\1", "synthetic continuation"),)
+    if kind == "empty":
+        edits = ()
+    elif kind == "guard":
+        edits = ((0x330, b"\2", b"\1", "bad guard"),)
+    elif kind == "length":
+        edits = ((0x330, b"\0", b"\1\2", "bad length"),)
+    elif kind == "overlap":
+        edits += edits
+    else:
+        edits = ((len(engine), b"\0", b"\1", "bad range"),)
+    with pytest.raises(RecoveryError):
+        patch_gate(engine, replace(profile, preserve_predicate=True, engine_edits=edits))
+
+
+@pytest.mark.parametrize("shift", [0, 0x100])
+def test_vm_anchored_edits_follow_the_verified_record_location(shift):
+    engine, profile = gate_fixture()
+    relocated = bytearray(engine + bytes(shift))
+    record = engine[profile.predicate_record_offset:profile.predicate_record_offset + 72]
+    offset = profile.predicate_record_offset + shift
+    relocated[offset:offset + 72] = record
+    struct.pack_into("<I", relocated, profile.vm_table_offset + profile.predicate_index * 4, offset)
+    engine = bytes(relocated)
+    spec = GuardedEngineEdit(profile.predicate_index, record[28:32], struct.pack("<I", 0x42),
+                             "record operand", anchor="vm_record", displacement=28)
+    profile = replace(profile, engine_sha256=sha256(engine), preserve_predicate=True, engine_edits=(spec,))
+    changed, edits = patch_gate(engine, profile)
+    assert struct.unpack_from("<I", changed, offset + 28)[0] == 0x42
+    assert edits[0]["engine_offset"] == hex(offset + 28)
+
+
+def test_vm_table_edits_resolve_from_the_configured_table():
+    engine, profile = gate_fixture()
+    spec = GuardedEngineEdit(1, struct.pack("<I", profile.predicate_record_offset),
+                             struct.pack("<I", profile.true_record_offset), "table slot", anchor="vm_table")
+    changed, edits = patch_gate(engine, replace(profile, preserve_predicate=True, engine_edits=(spec,)))
+    assert struct.unpack_from("<I", changed, profile.vm_table_offset + 4)[0] == profile.true_record_offset
+    assert len(edits) == 1
+
+
+@pytest.mark.parametrize("anchor,location,displacement", [("unknown", 0, 0), ("vm_record", 4, 0),
+                                                         ("vm_record", 1, 72), ("vm_table", 1, 1)])
+def test_vm_anchored_edits_reject_invalid_location(anchor, location, displacement):
+    engine, profile = gate_fixture()
+    spec = GuardedEngineEdit(location, bytes(4), b"1234", "bad anchor", anchor, displacement)
+    with pytest.raises(RecoveryError):
+        patch_gate(engine, replace(profile, preserve_predicate=True, engine_edits=(spec,)))
 
 
 @pytest.mark.parametrize("damage", ["optional", "predicate-address", "truth-bytes", "duplicate"])
@@ -339,8 +409,8 @@ def test_service_rejects_source_and_hardlink_alias(tmp_path, monkeypatch):
 
 def test_regular_import_does_not_load_optional_recovery_dependencies():
     code = (
-        "import sys; import exerepair.cli; import exerepair.ui.viewmodel; "
-        "assert not any(n in sys.modules for n in ('frida','numba','numpy'))"
+        "import sys; import exerepair.api; import exerepair.cli; import exerepair.ui.viewmodel; "
+        "assert not any(n in sys.modules for n in ('frida','numba','numpy','keystone'))"
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True)
     assert result.returncode == 0, result.stderr.decode()
@@ -357,7 +427,7 @@ def test_complete_unmodified_native_distribution_is_packaged():
         assert b"You may not redistribute aPLib without all of the files." in archive.read(license_paths[0])
 
 
-def _verify_helper(mode, payload_index=None):
+def _verify_helper(mode, payload_index=None, destination="esi", abi_case=None):
     import unicorn
     from unicorn import x86_const as r
     _original, _profile, payloads = fixture()
@@ -370,7 +440,8 @@ def _verify_helper(mode, payload_index=None):
             )
             for index in range(9)
         )
-    code, no_op = helper_and_data(payloads)
+    abi = RuntimeCopyABI(**abi_case) if abi_case is not None else RuntimeCopyABI(destination_register=destination)
+    code, no_op = helper_and_data(payloads, abi=abi)
     uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
     address, descriptor, output, stack, stop = (
         0x10000000, 0x20000000, 0x21000000, 0x22000000, 0x23000000
@@ -380,9 +451,9 @@ def _verify_helper(mode, payload_index=None):
     uc.mem_write(address, code)
     selected = payloads[payload_index or 0]
     spec = selected.spec
-    desc = bytearray(80)
-    struct.pack_into("<I", desc, 8, spec.size)
-    struct.pack_into("<I", desc, 16, spec.source_rva if mode != "no-match" else 0xDEAD)
+    desc = bytearray(max(80, abi.size_offset + 4, abi.source_rva_offset + 4))
+    struct.pack_into("<I", desc, abi.size_offset, spec.size)
+    struct.pack_into("<I", desc, abi.source_rva_offset, spec.source_rva if mode != "no-match" else 0xDEAD)
     uc.mem_write(descriptor, bytes(desc))
     uc.mem_write(output, b"X" * spec.size)
     sp = stack + 2048
@@ -390,10 +461,13 @@ def _verify_helper(mode, payload_index=None):
     registers = {
         r.UC_X86_REG_EAX: 0x13579BDF, r.UC_X86_REG_EBX: descriptor,
         r.UC_X86_REG_ECX: 0x2468ACE0, r.UC_X86_REG_EDX: 0x11223344,
-        r.UC_X86_REG_ESI: output, r.UC_X86_REG_EDI: 32,
+        r.UC_X86_REG_ESI: output if destination == "esi" else 32,
+        r.UC_X86_REG_EDI: output if destination == "edi" else 32,
         r.UC_X86_REG_EBP: 0x401000, r.UC_X86_REG_ESP: sp,
         r.UC_X86_REG_EFLAGS: 0x602,  # DF=1: helper must restore, not just CLD
     }
+    registers[getattr(r, "UC_X86_REG_" + abi.descriptor_register.upper())] = descriptor
+    registers[getattr(r, "UC_X86_REG_" + abi.destination_register.upper())] = output
     for register, value in registers.items():
         uc.reg_write(register, value)
     uc.emu_start(address + (no_op if mode == "ret8" else 0), stop, count=1000)
@@ -401,12 +475,14 @@ def _verify_helper(mode, payload_index=None):
         selected.data if mode == "copy" else b"X" * spec.size
     )
     for register, value in registers.items():
-        expected = value + (12 if mode == "ret8" else 4) if register == r.UC_X86_REG_ESP else value
+        pop_bytes = abi.noop_stack_bytes if mode == "ret8" else abi.copy_stack_bytes
+        expected = value + pop_bytes + 4 if register == r.UC_X86_REG_ESP else value
         assert uc.reg_read(register) == expected
 
 
 @pytest.mark.parametrize("mode", ["copy", "no-match", "ret8"])
-def test_native_helper_registers_flags_copy_and_stack(mode):
+@pytest.mark.parametrize("destination", ["esi", "edi"])
+def test_native_helper_registers_flags_copy_and_stack(mode, destination):
     if importlib.util.find_spec("unicorn") is None:
         pytest.skip("optional Unicorn verifier not installed")
     # Keep the native backend out of pytest's process. Its Windows SEH probes
@@ -414,7 +490,7 @@ def test_native_helper_registers_flags_copy_and_stack(mode):
     # A real crash here is a non-zero child exit and still fails this test.
     command = [
         sys.executable, "-c",
-        f"from tests.test_runtime_repair import _verify_helper; _verify_helper({mode!r})",
+        f"from tests.test_runtime_repair import _verify_helper; _verify_helper({mode!r}, destination={destination!r})",
     ]
     result = subprocess.run(command, capture_output=True)
     assert result.returncode == 0, result.stderr.decode(errors="replace")
@@ -422,13 +498,14 @@ def test_native_helper_registers_flags_copy_and_stack(mode):
 
 
 @pytest.mark.parametrize("index", [0, 4, 8])
-def test_native_helper_selects_the_correct_payload_in_a_nine_entry_table(index):
+@pytest.mark.parametrize("destination", ["esi", "edi"])
+def test_native_helper_selects_the_correct_payload_in_a_nine_entry_table(index, destination):
     if importlib.util.find_spec("unicorn") is None:
         pytest.skip("optional Unicorn verifier not installed")
     result = subprocess.run(
         [sys.executable, "-c", (
             "from tests.test_runtime_repair import _verify_helper; "
-            f"_verify_helper('copy', {index})"
+            f"_verify_helper('copy', {index}, {destination!r})"
         )],
         capture_output=True,
     )
@@ -442,3 +519,29 @@ def test_helper_rejects_empty_or_duplicate_table():
     _original, _profile, payloads = fixture()
     with pytest.raises(RecoveryError):
         helper_and_data(payloads + payloads)
+    with pytest.raises(RecoveryError, match="寄存器"):
+        helper_and_data(payloads, destination_register="esp")
+
+
+@pytest.mark.parametrize("mode", ["copy", "no-match", "ret8"])
+@pytest.mark.parametrize("descriptor,destination", [("eax", "edx"), ("ebp", "ecx"), ("edi", "ebx")])
+def test_copy_abi_supports_other_registers_layouts_and_callee_cleanup(mode, descriptor, destination):
+    if importlib.util.find_spec("unicorn") is None:
+        pytest.skip("optional Unicorn verifier not installed")
+    abi = {"descriptor_register": descriptor, "destination_register": destination,
+           "source_rva_offset": 0x120, "size_offset": 0x128, "copy_stack_bytes": 12, "noop_stack_bytes": 16}
+    result = subprocess.run([sys.executable, "-B", "-c", (
+        "from tests.test_runtime_repair import _verify_helper; "
+        f"_verify_helper({mode!r}, abi_case={abi!r})"
+    )], capture_output=True)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    assert not result.stderr, result.stderr.decode(errors="replace")
+
+
+@pytest.mark.parametrize("values", [{"descriptor_register": "esp"}, {"destination_register": "ebx"},
+                                   {"source_rva_offset": -1}, {"size_offset": True},
+                                   {"copy_stack_bytes": 1}, {"noop_stack_bytes": 0x10000}])
+def test_copy_abi_rejects_incompatible_registers_offsets_and_cleanup(values):
+    _, _, payloads = fixture()
+    with pytest.raises(RecoveryError):
+        helper_and_data(payloads, abi=RuntimeCopyABI(**values))

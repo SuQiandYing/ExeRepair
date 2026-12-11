@@ -63,6 +63,11 @@ def _recovery_options(parser: argparse.ArgumentParser) -> None:
         help="显式指定光盘检查 JSON 配置；必须匹配目标完整摘要和长度",
     )
     parser.add_argument(
+        "--repair-profile",
+        type=Path,
+        help="显式载荷修复 JSON 配置；按身份、VM 记录、原字节和复制 ABI 校验",
+    )
+    parser.add_argument(
         "--recovery-manifest",
         type=Path,
         help="复用已经校验的载荷清单",
@@ -182,10 +187,9 @@ def _enigma_command(target: Path, args) -> int:
 
 def _inspect_or_repair(target: Path, args) -> int:
     service = RepairService()
-    inspection = (
-        service.inspect(target, disc_profile=args.disc_profile)
-        if args.disc_profile is not None else service.inspect(target)
-    )
+    profile_options = {name: getattr(args, name) for name in ("disc_profile", "repair_profile")
+                       if getattr(args, name) is not None}
+    inspection = service.inspect(target, **profile_options)
     profile = inspection.profile
     print(f"修复配置: {profile.name}")
     print(f"原始 SHA256: {profile.baseline_sha256}")
@@ -208,9 +212,6 @@ def _inspect_or_repair(target: Path, args) -> int:
         print("已完成静态检查；未启动进程或读取激活信息")
         return 0
 
-    profile_options = (
-        {"disc_profile": args.disc_profile} if args.disc_profile is not None else {}
-    )
     result = service.repair(
         target,
         args.output,
@@ -236,9 +237,13 @@ def _inspect_or_repair(target: Path, args) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_intermixed_args(argv)
+    if args.disc_profile is not None and args.repair_profile is not None:
+        parser.error("--disc-profile 与 --repair-profile 不能同时使用")
     if args.enigma or args.mode is not None:
         if args.disc_profile is not None:
             parser.error("--disc-profile 不能与 --enigma 一起使用")
+        if args.repair_profile is not None:
+            parser.error("--repair-profile 不能与 --enigma 一起使用")
         if args.executable is None:
             parser.error("--enigma 必须提供目标 EXE")
         try:
@@ -259,6 +264,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--run 不能与 --inspect、--output、--gui 或 --force 同时使用")
         if args.disc_profile is not None:
             parser.error("--disc-profile 不能与 --run 一起使用")
+        if args.repair_profile is not None:
+            parser.error("--repair-profile 不能与 --run 一起使用")
         if args.timeout is not None and not args.wait:
             parser.error("--timeout 必须与 --run --wait 一起使用")
         try:
@@ -297,11 +304,12 @@ def main(argv: list[str] | None = None) -> int:
                 "search_count": args.search_count,
                 "overwrite": args.force,
                 **({"disc_profile": args.disc_profile} if args.disc_profile is not None else {}),
+                **({"repair_profile": args.repair_profile} if args.repair_profile is not None else {}),
             },
         )
 
     target = args.executable
-    if args.disc_profile is not None:
+    if args.disc_profile is not None or args.repair_profile is not None:
         try:
             return _inspect_or_repair(target, args)
         except (OSError, ValueError, KeyError, TypeError) as failure:

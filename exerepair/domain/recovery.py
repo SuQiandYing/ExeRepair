@@ -20,6 +20,32 @@ class PayloadSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class RuntimeCopyABI:
+    descriptor_register: str = "ebx"
+    destination_register: str = "esi"
+    source_rva_offset: int = 16
+    size_offset: int = 8
+    copy_stack_bytes: int = 0
+    noop_stack_bytes: int = 8
+
+
+@dataclass(frozen=True, slots=True)
+class GuardedEngineEdit:
+    location: int
+    expected: bytes
+    replacement: bytes
+    symbol: str
+    anchor: str = "engine"
+    displacement: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class WindowsRuntimeCompat:
+    directory_query: bool = False
+    temp_subdirectory: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class RepairProfile:
     name: str
     baseline_sha256: str
@@ -46,6 +72,12 @@ class RepairProfile:
     dispatch_rva: int = 0x156B36
     dispatch_global_rva: int = 0x1DC8A8
     options_index: int = 0x486F
+    preserve_predicate: bool = False
+    engine_edits: tuple[GuardedEngineEdit | tuple[int, bytes, bytes, str], ...] = ()
+    copy_destination_register: str = "esi"
+    windows_directory_compat: bool = False
+    copy_abi: RuntimeCopyABI | None = None
+    windows_compat: WindowsRuntimeCompat | None = None
 
 
 @dataclass(frozen=True, slots=True)

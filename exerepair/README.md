@@ -9,7 +9,7 @@
 
 - `cli.main()` 先解析参数；无输入或 `--gui` 时延迟进入桌面入口。
 - 有输入时先加载容器；加载失败且文件存在时尝试修复参数匹配。
-  显式指定 `--disc-profile` 时直接进入光盘配置检查，不回退至容器提取。
+  显式指定 `--disc-profile` 或 `--repair-profile` 时直接进入对应配置检查，不回退至容器提取。
 - `--inspect` 只打印信息；处理动作分别调用容器或修复应用服务。
 - `--enigma` 或 `--mode` 直接进入静态 Enigma 服务；四个模式为 `unpack`、`runtime`、`scan`、`devirt`。
 - `devirt` 接受注册 VM 入口 RVA，返回 x86/x64 原生机器码或汇编列表；外部布局由 `--enigma-layout` 接入配置恢复。
@@ -52,10 +52,16 @@ Enigma 集成公开 `EnigmaService`、`EnigmaLayout` 和 `EnigmaNativeCode`，�
 光盘检查流程另外导出不可变 `DiscCheckProfile` 与 `PortableSetupProfile`；
 后者描述可选安装目录调用替换，前者的 `portable_setup` 默认是 `None`。
 `load_disc_profile()` 可加载用户显式提供的通用光盘配置文件。
+载荷修复导出 `RepairProfile`、`PayloadSpec`、`RecoveredPayload`、`RuntimeCopyABI`、
+`GuardedEngineEdit` 和 `WindowsRuntimeCompat`；`load_repair_profile()` 加载显式 JSON，
+`repair_profile_document()` 导出已确认的配置字段，不包含捕获上下文或载荷字节。
 处理仍调用同一个
 `RepairService.inspect()` / `repair()`，不需要专用的入口脚本。
 
-公开导出：`ErrorCode`、`EnigmaFormatError`、`ExtractionOptions`、`ExtractionProgress`、`ExtractionResult`、`InspectionReport`、`PatchFailure`、`PatchInfo`、`ExtractError`、`LoadError`、`OperationError`、`WrappedProgram`、`ContainerService`、`EnigmaInspection`、`EnigmaRecoveryResult`、`EnigmaService`、`RepairService`、`load_disc_profile`、`DiscCheckProfile`、`PortableSetupProfile`、`RecoveryError`、`RepairInspection`、`RepairResult`。
+公开导出包含容器、Enigma 与修复接口。载荷配置接口为 `RepairProfile`、`PayloadSpec`、
+`RecoveredPayload`、`RuntimeCopyABI`、`GuardedEngineEdit`、`WindowsRuntimeCompat`、
+`load_repair_profile`、`repair_profile_document`；光盘配置接口为 `DiscCheckProfile`、
+`PortableSetupProfile`、`load_disc_profile`。完整符号以 `api.__all__` 为准。
 
 此文件导入/转发：`ExtractionOptions`、`ExtractionProgress`、`ExtractionResult`、`InspectionReport`、`PatchFailure`、`PatchInfo`、`ContainerService`、`ErrorCode`、`ExtractError`、`LoadError`、`OperationError`、`WrappedProgram`、`RepairService`、`RecoveryError`、`RepairInspection`、`RepairResult`。
 

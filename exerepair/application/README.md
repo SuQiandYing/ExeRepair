@@ -30,12 +30,15 @@
 `RepairService.inspect()` 只读匹配身份并解析 PE。
 可通过 `disc_profile` 显式提供外部光盘检查配置；加载器校验格式和字段，
 服务再校验完整输入摘要与长度，不向全局配置表注册。
+也可通过 `repair_profile` 显式提供外部载荷修复 JSON；两类外部配置互斥。
+外部载荷计划要求已有恢复清单，或对应工作目录的缓存，不启动未知输入的捕获。
 `repair()` 区分载荷、原生调用与光盘检查配置：原生和光盘配置拒绝清单；
 光盘精确配置调用纯字节构建器；通用候选先通过运行时适配器执行临时副本
 并验证检查点，临时目录不是安全沙箱。两者均不创建压缩器。
 可用 `disc_resource_dir` 指定资源目录及默认输出目录；显式 `output` 优先。
 载荷配置优先重算缓存校验，无缓存才加载可选捕获/搜索依赖。
 构建器返回 `BuiltRepair` 后共用别名检查、覆盖检查、原子发布、重读和原文件校验。
+发布还保护本次使用的外部配置和恢复清单及其硬链接，避免输出覆盖证据文件。
 
 ## 输入、结果与错误
 
@@ -149,8 +152,8 @@ Enigma 导出：`EnigmaInspection`、`EnigmaRecoveryResult`、`EnigmaNativeCode`
 | 方法 / 属性签名 | 功能、结果与边界 |
 | --- | --- |
 | `RepairService.__init__(self, compressor: Callable[[bytes], bytes] &#124; None=None) -> None` | 初始化本类状态与注入依赖；资源分配或默认策略按上述模块说明执行。 |
-| `RepairService.inspect(self, target: str &#124; Path, *, disc_profile: str &#124; Path &#124; None=None) -> RepairInspection` | 只读解析输入，匹配精确配置或返回受支持的结构候选。 |
-| `RepairService.repair(self, target: str &#124; Path, output: str &#124; Path &#124; None=None, *, disc_profile: str &#124; Path &#124; None=None, manifest: str &#124; Path &#124; None=None, work_dir: str &#124; Path &#124; None=None, aplib_dll: str &#124; Path &#124; None=None, backend: str='auto', search_start: int=0, search_count: int=1 << 32, overwrite: bool=False, progress: Progress &#124; None=None) -> RepairResult` | 分流修复策略，保护输入/输出身份，发布并重读全部事务文件。 明确抛出：`RecoveryError`。 |
+| `RepairService.inspect(self, target: str &#124; Path, *, disc_profile: str &#124; Path &#124; None=None, repair_profile: str &#124; Path &#124; None=None) -> RepairInspection` | 只读解析输入，匹配内置或外部配置，或返回受支持的结构候选。 |
+| `RepairService.repair(self, target, output=None, *, disc_profile=None, repair_profile=None, disc_resource_dir=None, manifest=None, work_dir=None, aplib_dll=None, backend='auto', search_start=0, search_count=1 << 32, overwrite=False, progress=None) -> RepairResult` | 分流修复策略，保护输入及证据路径，发布并重读全部事务文件；资源目录只用于光盘修复。 |
 
 | 函数签名 | 功能、结果与边界 |
 | --- | --- |
@@ -166,6 +169,21 @@ Enigma 导出：`EnigmaInspection`、`EnigmaRecoveryResult`、`EnigmaNativeCode`
 | 函数签名 | 功能、结果与边界 |
 | --- | --- |
 | `load_disc_profile(path: str &#124; Path) -> DiscCheckProfile` | 读取有大小限制的外部 JSON，检查版本、字段、类型和光盘保护条件，不修改全局配置。 |
+
+### `repair_profiles.py` 与 `profile_json.py`
+
+| 函数签名 | 功能、结果与边界 |
+| --- | --- |
+| `load_repair_profile(path: str &#124; Path) -> RepairProfile` | 从最大 1 MiB 的显式 JSON 加载身份、VM 修改、载荷、复制 ABI 与 Windows 选项；验证字段和范围，不注册或捕获。 |
+| `repair_profile_document(profile: RepairProfile) -> dict` | 导出已确认的配置，转换旧四元组修改及旧兼容选项；不导出运行时捕获状态。 |
+| `read_profile_document(path, label, limit) -> dict` | 统一有界读取、UTF-8 JSON、根对象与重复字段检查。 |
+| `fields(data, required, optional, label) -> dict` | 拒绝缺少或未知字段。 |
+| `uint32(name, value, label) -> int` | 校验整数或十六进制字符串，拒绝布尔值。 |
+| `hex_bytes(name, value, label, *, maximum=256) -> bytes` | 校验非空、偶数位的有界十六进制字节。 |
+| `sha256_field(name, value, label) -> str` | 校验完整 SHA-256 并规范化为小写。 |
+
+字段说明、模板和调用示例见
+[可配置的载荷修复](../../docs/PAYLOAD_REPAIR_PROFILES.md)。
 
 
 ### `results.py`
@@ -267,7 +285,7 @@ Enigma 导出：`EnigmaInspection`、`EnigmaRecoveryResult`、`EnigmaNativeCode`
 以下命令从项目根目录执行。
 
 ```powershell
-python -m pytest tests/test_application.py tests/test_program.py tests/test_runtime_repair.py tests/test_native_repair.py -q
+python -m pytest tests/test_application.py tests/test_program.py tests/test_runtime_repair.py tests/test_repair_profiles.py tests/test_native_repair.py -q
 ```
 
 [返回项目总说明](../../README.md)

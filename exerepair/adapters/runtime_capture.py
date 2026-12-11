@@ -10,12 +10,16 @@ import tempfile
 import threading
 
 from ..domain.recovery import RecoveryError
-from ..workflows.repair import build_capture_image
+from ..workflows.repair import build_capture_image, runtime_copy_abi
 
 
 def _capture_config(profile) -> dict:
     if not profile.runtime_capture_supported:
         raise RecoveryError("该配置尚无经过验证的运行时捕获适配器")
+    abi = runtime_copy_abi(profile)
+    if (profile.preserve_predicate or abi.descriptor_register != "ebx"
+            or abi.destination_register != "esi" or abi.source_rva_offset != 16 or abi.size_offset != 8):
+        raise RecoveryError("该配置的捕获 ABI 尚未验证；请提供已校验的恢复清单")
     return {
         "engineBaseDelta": profile.engine_base_delta,
         "dispatchRVA": profile.dispatch_rva,

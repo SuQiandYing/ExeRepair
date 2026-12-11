@@ -26,7 +26,9 @@
 | `test_pe.py` / `test_pe_overlapping_raw.py` | PE32/PE32+、截断、位数、Raw 重叠、RVA 范围 |
 | `test_stub.py` / `test_crypto.py` | 容器版本、CRC、名称、签名、XOR 和算法向量 |
 | `test_application.py` / `test_program.py` | 加载、提取、资源、伴随文件、逐项失败和结果对象 |
-| `test_runtime_repair.py` | BCJ、清单摘要、补丁重放、别名、事务发布和 helper 调用约定 |
+| `test_runtime_repair.py` | BCJ、清单摘要、补丁重放、别名、事务发布、VM 锚点及多寄存器 / 布局 / RET N 调用约定 |
+| `test_repair_profiles.py` | 外部载荷 JSON、完整合成 PE 的实际构建、不同首选基址、大小溢出、身份和证据保护、CLI / API / 桌面路由 |
+| `test_directory_compat.py` | 原生查询结果保留、旧错误回退、标志转换、IAT 保护、独立临时目录、Unicode 与容量边界 |
 | `test_native_repair.py` / `test_native_discovery.py` | 原生跳板、字节保护、重定位、输入证据及临时探测生命周期 |
 | `test_disc_*.py` / `test_portable_setup.py` | 光盘结构、外部配置、安装目录兼容、Unicode、运行时证据和事务发布 |
 | `test_opencl_filter.py` | 后端缓冲区复用、输入更新、扩容释放和参数边界 |

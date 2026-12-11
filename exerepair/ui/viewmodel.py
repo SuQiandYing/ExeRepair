@@ -127,7 +127,7 @@ class ConsoleController:
         with self._lock:
             self._loaded = None
             self._repair = None
-        if self.recovery_options.get("disc_profile") is not None:
+        if any(self.recovery_options.get(name) is not None for name in ("disc_profile", "repair_profile")):
             return self._load_repair(path)
         try:
             loaded = self.service.load(path)
@@ -140,13 +140,11 @@ class ConsoleController:
 
     def _load_repair(self, path: Path) -> WorkbenchState:
         try:
-            disc_profile = self.recovery_options.get("disc_profile")
-            inspection = (
-                self.repair_service.inspect(path, disc_profile=disc_profile)
-                if disc_profile is not None else self.repair_service.inspect(path)
-            )
+            profile_options = {name: self.recovery_options[name] for name in ("disc_profile", "repair_profile")
+                               if self.recovery_options.get(name) is not None}
+            inspection = self.repair_service.inspect(path, **profile_options)
         except (OSError, ValueError) as error:
-            if self.recovery_options.get("disc_profile") is not None:
+            if any(self.recovery_options.get(name) is not None for name in ("disc_profile", "repair_profile")):
                 return self._fail("外部配置检查失败", str(error))
             try:
                 data = path.read_bytes()
@@ -189,6 +187,7 @@ class ConsoleController:
             "临时目录不是安全沙箱。" if pending_native else
             "静态生成副本；无需 Frida/GPU 或压缩器。" if disc else
             "静态生成副本；无需 Frida/GPU 或密钥搜索。" if native else
+            "按外部配置与已校验载荷清单生成副本。" if self.recovery_options.get("repair_profile") is not None else
             "首次需捕获/搜索；后续复用校验缓存。不会修改原始 EXE。"
         )
         if disc and profile.runtime_note:

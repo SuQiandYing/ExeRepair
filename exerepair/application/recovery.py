@@ -10,6 +10,7 @@ from typing import Callable
 
 from ..adapters.aplib import AplibCompressor
 from .disc_profiles import load_disc_profile
+from .repair_profiles import load_repair_profile
 from ..domain.recovery import (
     DiscCheckProfile, NativeCallProfile, RecoveredPayload, RecoveryError, RepairInspection,
     RepairResult,
@@ -153,10 +154,17 @@ class RepairService:
 
     def inspect(
         self, target: str | Path, *, disc_profile: str | Path | None = None,
+        repair_profile: str | Path | None = None,
     ) -> RepairInspection:
+        if disc_profile is not None and repair_profile is not None:
+            raise RecoveryError("外部光盘配置与外部载荷修复配置不能同时指定")
         source = Path(target).expanduser().resolve(strict=True)
         data = source.read_bytes()
-        if disc_profile is None:
+        if repair_profile is not None:
+            profile = load_repair_profile(repair_profile)
+            if len(data) != profile.baseline_size or sha256(data) != profile.baseline_sha256:
+                raise RecoveryError("外部载荷修复配置与目标的完整 SHA-256 或长度不匹配")
+        elif disc_profile is None:
             profile = identify_profile(data)
         else:
             profile = load_disc_profile(disc_profile)
@@ -172,6 +180,7 @@ class RepairService:
         output: str | Path | None = None,
         *,
         disc_profile: str | Path | None = None,
+        repair_profile: str | Path | None = None,
         disc_resource_dir: str | Path | None = None,
         manifest: str | Path | None = None,
         work_dir: str | Path | None = None,
@@ -183,10 +192,12 @@ class RepairService:
         progress: Progress | None = None,
     ) -> RepairResult:
         report_progress = progress or (lambda _: None)
-        inspection = (
-            self.inspect(target, disc_profile=disc_profile)
-            if disc_profile is not None else self.inspect(target)
-        )
+        profile_options = {}
+        if disc_profile is not None:
+            profile_options["disc_profile"] = disc_profile
+        if repair_profile is not None:
+            profile_options["repair_profile"] = repair_profile
+        inspection = self.inspect(target, **profile_options)
         source, profile = inspection.source_path, inspection.profile
         resource_dir = None
         if disc_resource_dir is not None:
@@ -195,10 +206,10 @@ class RepairService:
             resource_dir = Path(disc_resource_dir).expanduser().resolve(strict=True)
             if not resource_dir.is_dir():
                 raise RecoveryError("资源目录不是有效目录")
-        external_profile = (
-            Path(disc_profile).expanduser().resolve(strict=True)
-            if disc_profile is not None else None
-        )
+        external_path = repair_profile if repair_profile is not None else disc_profile
+        external_profile = (Path(external_path).expanduser().resolve(strict=True)
+                            if external_path is not None else None)
+        external_label = "外部载荷修复配置" if repair_profile is not None else "外部光盘配置"
         original = source.read_bytes()
         destination = (
             Path(output).expanduser().resolve() if output is not None
@@ -247,6 +258,8 @@ class RepairService:
                 payloads = load_payload_manifest(manifest_path, original, profile)
             elif manifest is not None:
                 raise RecoveryError("指定的恢复清单不存在")
+            elif repair_profile is not None:
+                raise RecoveryError("外部载荷修复配置需要已校验的恢复清单；请指定 --recovery-manifest")
             else:
                 report_progress("正在隔离副本中捕获载荷描述符；原始样本不变")
                 # Optional dependencies are isolated from inspection, Container and replay.
@@ -276,6 +289,8 @@ class RepairService:
         verification = dict(built.report, source=str(source), output=str(destination),
                             recovered_manifest=str(manifest_path) if manifest_path else None,
                             original_unchanged=True)
+        if external_profile is not None:
+            verification["external_profile"] = str(external_profile)
         if isinstance(profile, DiscCheckProfile) and profile.runtime_note:
             verification["runtime_note"] = profile.runtime_note
         files = {
@@ -288,7 +303,9 @@ class RepairService:
             if _aliases(path, source):
                 raise RecoveryError("产物路径指向原始样本")
             if external_profile is not None and _aliases(path, external_profile):
-                raise RecoveryError("产物路径指向外部光盘配置")
+                raise RecoveryError(f"产物路径指向{external_label}")
+            if manifest_path is not None and _aliases(path, manifest_path):
+                raise RecoveryError("产物路径指向恢复清单")
             if path.exists():
                 if not path.is_file():
                     raise RecoveryError(f"产物路径不是文件：{path}")

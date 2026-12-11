@@ -10,7 +10,7 @@
 返回 `RepairProfile`、`NativeCallProfile` 或 `DiscCheckProfile`。
 其他输入依次尝试受支持的原生结构和光盘检查结构；光盘候选必须在运行时
 绑定当前输入的证据后才能构建。
-外部光盘配置由应用层显式加载并按输入摘要匹配，不写入 `PROFILES`。
+外部光盘及载荷配置由应用层显式加载并按输入摘要匹配，不写入 `PROFILES`。
 无法建立支持的配置时返回 `RecoveryError`。
 配置中的 RVA、VM 索引、原字节和载荷摘要限定为该身份，不能自动移用到其他输入。
 
@@ -21,6 +21,19 @@
 `helper_and_data()` 创建位置无关复制代码和查找表，保留寄存器、标志和栈约定。
 `build_capture_image()` 只生成供隔离捕获的中间字节，不发布为最终修复。
 `build_repair()` 新增 `.repair`，保留原密文，重封装引擎，检查新增节和引擎重提取。
+`RuntimeCopyABI` 独立描述寄存器、描述符字段及 RET N；输入从 PUSHAD 保存现场读取。
+`GuardedEngineEdit` 支持引擎字节偏移、VM 记录和 VM 表项三种锚点；
+所有门控及 KSA / PRGA 编辑共用原字节、范围、长度和重叠检查。
+旧的 ESI / EDI 选项及四元组修改仍兼容；新配置与旧选项冲突时返回错误。
+
+### Windows 运行兼容
+
+`directory_compat` 根据 `WindowsRuntimeCompat` 生成位置无关入口。
+机器码生成使用基础依赖 `keystone-engine`，只在构建时导入。
+目录查询先执行原生 API，仅在旧虚拟句柄错误且标志可转换时回退；
+设置 EXE 相对 TEMP / TMP 是独立选项，支持多级 Unicode 路径并检查容量。
+模块、导出、IAT 或路径不匹配时跳过相应安装，入口保存现场后返回原始自解码入口。
+详细策略及配置示例见 [可配置的载荷修复](../../docs/PAYLOAD_REPAIR_PROFILES.md)。
 
 ### 原生调用构建
 
@@ -67,7 +80,8 @@ worker 校验计划内所有原字节后才写入。布局报告中的
 ## 输入、结果与失败
 
 压缩器通过 `Callable[[bytes], bytes]` 注入；构建器返回 `BuiltRepair`。
-PE 固定基址、ASLR、空白节表槽、原字节、引擎摘要或回封条件不符时停止。
+PE32 地址与大小范围、ASLR、空白节表槽、原字节、引擎摘要或回封条件不符时停止。
+载荷构建不限定首选基址为 `0x400000`；新增 RVA 按所有节的最大结束与映像大小对齐。
 报告的 `runtime_launch_verified` 是 `false`；它只包含构建与重放验证，
 不代表已经启动目标程序。写盘、覆盖、源文件保护和回滚由应用层处理。
 
@@ -117,13 +131,26 @@ PE 固定基址、ASLR、空白节表槽、原字节、引擎摘要或回封条�
 | `sha256(data: bytes &#124; bytearray) -> str` | 返回输入字节的 SHA-256 小写十六进制摘要。 |
 | `align(value: int, boundary: int) -> int` | 将数值向上对齐到指定边界的整数倍。 |
 | `validate_payloads(original: bytes, profile: RepairProfile, payloads: tuple[RecoveredPayload, ...]) -> None` | 检查输入身份、集合顺序、源地址/节范围、大小、CRC与SHA256。 明确抛出：`RecoveryError`。 |
-| `helper_and_data(payloads: tuple[RecoveredPayload, ...]) -> tuple[bytes, int]` | 构造保留GPR/EFLAGS的PIC复制helper和表，返回字节与RET8空操作位置。 明确抛出：`RecoveryError`。 |
+| `validate_copy_abi(abi: RuntimeCopyABI) -> None` | 检查输入寄存器、描述符偏移及 16 位 DWORD 栈清理范围。 |
+| `runtime_copy_abi(profile: RepairProfile) -> RuntimeCopyABI` | 解析新旧复制选项并检查冲突。 |
+| `windows_runtime_compat(profile: RepairProfile) -> WindowsRuntimeCompat &#124; None` | 解析独立 Windows 选项，兼容旧目录开关并检查冲突。 |
+| `helper_and_data(payloads, *, destination_register='esi', abi=None) -> tuple[bytes, int]` | 按复制 ABI 构造保留 GPR/EFLAGS 的 PIC 代码和表，返回字节与独立空操作的偏移。 |
 | `_instruction(engine: bytes &#124; bytearray, profile: RepairProfile, index: int) -> int` | 检查VM表和索引，读取72字节指令记录起点并校验范围。 明确抛出：`RecoveryError`。 |
+| `_engine_edit_location(engine, profile, edit) -> int` | 从原始解码引擎解析字节、VM 记录或表项锚点，校验相应记录范围。 |
+| `_edit_engine(original, changed, edits, offset, expected, replacement, symbol) -> None` | 共用原字节、等长、范围与重叠检查，并追加修改账本。 |
 | `patch_gate(engine: bytes, profile: RepairProfile) -> tuple[bytearray, list[dict]]` | 只对已配置引擎执行门/谓词编辑，验证原字节及引用，返回缓冲区和编辑账本。 明确抛出：`RecoveryError`。 |
 | `_encrypt_container(engine: bytes, analysis, compressor: Callable[[bytes], bytes]) -> bytes` | 压缩到原容量内、补齐并逐DWORD变换，超出容量返回错误。 明确抛出：`RecoveryError`。 |
 | `build_capture_image(original: bytes, profile: RepairProfile, compressor: Callable[[bytes], bytes]) -> bytes` | 生成仅用于隔离捕获的门改动副本字节，不修改或发布输入。 明确抛出：`RecoveryError`。 |
 | `apply_binary_patch(original: bytes, patch: dict) -> bytes` | 严格重放v2 replace/append记录，拒绝身份、范围、长度、重叠或摘要不符。 明确抛出：`RecoveryError`。 |
 | `build_repair(original: bytes, profile: RepairProfile, payloads: tuple[RecoveredPayload, ...], compressor: Callable[[bytes], bytes]) -> BuiltRepair` | 校验载荷与PE约束，附加复制节并更新VM调用，验证引擎和完整差异。 明确抛出：`RecoveryError`。 |
+
+### `directory_compat.py`
+
+| 类型或接口 | 含义 |
+| --- | --- |
+| `DirectoryCompatCode` | 不可变代码及解析器偏移；仅临时路径模式的 `adapter_offset` 为 `None` |
+| `validate_windows_compat(options: WindowsRuntimeCompat) -> tuple[str, ...]` | 校验布尔开关、相对路径段和 UTF-16 容量，返回规范化部件 |
+| `build_directory_compat(code_rva, original_entry_rva, *, options=None) -> DirectoryCompatCode` | 独立生成目录回退及临时路径入口；省略选项时兼容原默认行为 |
 
 
 ## 对应验证
@@ -131,7 +158,7 @@ PE 固定基址、ASLR、空白节表槽、原字节、引擎摘要或回封条�
 以下命令从项目根目录执行。
 
 ```powershell
-python -m pytest tests/test_runtime_repair.py tests/test_native_repair.py tests/test_disc_repair.py tests/test_portable_setup.py -q
+python -m pytest tests/test_runtime_repair.py tests/test_directory_compat.py tests/test_repair_profiles.py tests/test_native_repair.py tests/test_disc_repair.py tests/test_portable_setup.py -q
 ```
 
 [返回项目总说明](../../README.md)
