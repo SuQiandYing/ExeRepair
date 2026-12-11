@@ -11,6 +11,9 @@ __pycache__/
 .venv/
 venv/
 env/
+runtime/
+.runtime-install-*/
+runtime-install.log
 
 # Packaging
 build/
@@ -30,4 +33,3 @@ htmlcov/
 
 # Extracted game files
 Recovered/
-work/

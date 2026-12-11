@@ -2,15 +2,31 @@
 
 本目录为独立开发脚本，不作为主程序运行时入口。
 
+## Windows 独立 EXE
+
+使用项目外的局部 Python 环境安装构建依赖，然后执行：
+
+```powershell
+..\exerepair-build\python\Scripts\python -m pip install -e ".[recovery,analysis,release]"
+..\exerepair-build\python\Scripts\python tools\build_exe.py --work-dir ..\exerepair-build\freeze
+```
+
+`build_exe.py` 从同一份源码与依赖分析生成单文件 GUI `dist/ExeRepair.exe`
+和命令行 `dist/ExeRepair-cli.exe`。产物内置 Python、Tk 拖放数据、aPLib 完整发行包、
+Keystone、Capstone、Frida、NumPy/Numba；CUDA/WGPU 仍是可选设备后端。
+两份 EXE 均可独立使用，无需源码目录或 Python 环境。
+脚本将 spec、中间文件和依赖版本清单写入 `--work-dir`，`--output` 可修改发行目录。
+游戏配置、恢复清单、载荷与测试数据不进入工具。
+
 ## 局部 CUDA 准备与隔离构建
 
 ```powershell
-.\.venv\Scripts\python -m pip install -e ".[dev,cuda]"
-.\.venv\Scripts\python tools\prepare_cuda_runtime.py
-.\.venv\Scripts\python tools\build_release.py
+..\exerepair-build\python\Scripts\python -m pip install -e ".[dev,cuda]"
+..\exerepair-build\python\Scripts\python tools\prepare_cuda_runtime.py
+..\exerepair-build\python\Scripts\python tools\build_release.py
 
 # 构建前按兼容设备准备 CUDA
-.\.venv\Scripts\python tools\build_release.py --cuda --output dist
+..\exerepair-build\python\Scripts\python tools\build_release.py --cuda --output dist
 ```
 
 `prepare_cuda_runtime.py` 共用安装命令 `exerepair-cuda` 的实现。按设备与驱动选择兼容版本，校验官方压缩包的 SHA-256 和长度，在当前环境内发布编译库、头文件和许可。支持 `--output`、`--release`、`--refresh`；无兼容设备时明确跳过。

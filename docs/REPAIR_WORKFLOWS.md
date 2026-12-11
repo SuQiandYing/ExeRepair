@@ -22,10 +22,6 @@
 
 参数检查由 `identify_profile()`、`validate_payloads()` 和相应构建器执行。
 校验失败返回结构化错误，不继续使用未经校验的偏移或记录。
-已验证的外部载荷计划通过 `--repair-profile` 或 `repair_profile=` 接入，
-无需注册到内置表；VM 记录定位、复制 ABI 与 Windows 运行兼容均由配置描述。
-外部计划使用已校验恢复清单，详细格式见
-[可配置的载荷修复](PAYLOAD_REPAIR_PROFILES.md)。
 
 ## 执行链
 

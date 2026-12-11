@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 
 from ..domain.recovery import RecoveryError
-
 
 _HEX = re.compile(r"[0-9a-fA-F]+\Z")
 _HEX_NUMBER = re.compile(r"0[xX][0-9a-fA-F]+\Z")

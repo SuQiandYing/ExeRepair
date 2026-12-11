@@ -1,9 +1,9 @@
 """Process-local PE32 directory-query and temporary-path compatibility."""
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
-import struct
 
 from ..domain.recovery import RecoveryError, WindowsRuntimeCompat
 
@@ -146,7 +146,7 @@ def build_directory_compat(
     if not options.directory_query and not parts:
         raise RecoveryError("Windows 兼容入口至少需要一个启用的选项")
     try:
-        from keystone import Ks, KS_ARCH_X86, KS_MODE_32, KsError
+        from keystone import KS_ARCH_X86, KS_MODE_32, Ks, KsError
     except ImportError as error:
         raise RecoveryError(
             "当前 Python 环境缺少基础依赖 keystone-engine；请在项目根目录用该 Python 执行 python -m pip install -e ."

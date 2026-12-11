@@ -161,7 +161,7 @@ def test_startup_and_directory_bridge_preserve_windows_abi(flags, relocated, wro
     result = subprocess.run([sys.executable, "-B", "-c", (
         "from tests.test_directory_compat import _verify_directory_compat; "
         f"_verify_directory_compat({flags}, {relocated}, {wrong_slot})"
-    )], capture_output=True)
+    )], capture_output=True, check=False)
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     assert not result.stderr, result.stderr.decode(errors="replace")
 
@@ -179,7 +179,7 @@ def test_windows_compat_preserves_native_results_and_independent_temp_policy(val
     result = subprocess.run([sys.executable, "-B", "-c", (
         "from tests.test_directory_compat import _verify_directory_compat; "
         f"_verify_directory_compat(3, **{values!r})"
-    )], capture_output=True)
+    )], capture_output=True, check=False)
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     assert not result.stderr, result.stderr.decode(errors="replace")
 

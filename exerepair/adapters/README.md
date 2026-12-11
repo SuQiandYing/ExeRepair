@@ -43,8 +43,6 @@ OpenCL 输入前缀为 16 字节，密文至少 128 字节；扫描区间有 32 
 `runtime_capture.js` 处理指定单步异常、采集描述符、停驻线程；
 RPC `take()` 取出一次上下文并清除 JS 保存的引用。
 Python 的所有退出路径清理自身进程、线程句柄、会话和临时目录。
-现有捕获仅支持已验证的 EBX / ESI 描述符布局及传统谓词形态；
-自定义复制 ABI 或明确谓词保留计划需要已有恢复清单，不能直接复用此捕获适配器。
 
 `recover_payloads()` 验证上下文身份与模式，选择后端，跑合成 CPU/GPU 对照，
 按最多 `2^20` 个候选分批，结构筛选后执行全量 CRC/SHA-256。
@@ -189,7 +187,6 @@ OpenCL 1.2 GPU 筛选适配器，管理设备、缓冲区和句柄生命周期�
 
 | 函数签名 | 功能、结果与边界 |
 | --- | --- |
-| `_capture_config(profile) -> dict` | 验证已有捕获支持与调用布局，返回偏移和索引配置；不支持的 ABI 要求恢复清单。 |
 | `capture_context(original, game_root, profile, compressor, work_dir, timeout=60, progress=None) -> dict` | 创建和拥有临时探测进程；在超时内获取上下文，所有退出路径清理自身资源。 明确抛出：`RecoveryError`、`ctypes.WinError`。 |
 
 运行时脚本只接收已验证版本的偏移和索引配置，不接收文件路径。探测副本使用

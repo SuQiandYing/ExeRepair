@@ -1,7 +1,18 @@
 # ExeRepair
 
 ExeRepair 是用于本地 EXE 容器检查、内容提取、载荷恢复和副本修复的工具。
-提供命令行、桌面界面与 Python API。要求 Python **3.10 或更高版本**。
+提供独立 Windows EXE、命令行、桌面界面与 Python API。
+独立 EXE 无需安装 Python 或创建虚拟环境；仅源码运行与构建要求 Python **3.10 或更高版本**。
+
+Windows 用户可直接双击 `dist\ExeRepair.exe`，或使用命令行版：
+
+```powershell
+.\dist\ExeRepair-cli.exe TARGET.exe --inspect
+.\dist\ExeRepair-cli.exe TARGET.exe -o OUTPUT.exe
+```
+
+每个 EXE 均可单独复制使用。运行依赖、拖放组件、汇编器、压缩器和捕获组件已打包；
+游戏资源、已恢复载荷和针对输入的修复配置保留在工具之外。
 
 ## 功能概览
 
@@ -9,7 +20,7 @@ ExeRepair 是用于本地 EXE 容器检查、内容提取、载荷恢复和副�
 | --- | --- | --- | --- |
 | 只读检查 | EXE 文件 | 解析容器或匹配修复配置，不启动目标程序 | 格式版本、模式、区块数量和检查结果 |
 | 容器提取 | V1–V7 容器、相邻的必要文件 | 解析配置、恢复主程序与指定资源区块 | 主程序副本、匹配输出名的 `.cf`/`.cf.sig` 伴随文件（若存在）、按相对位置复制的资源、失败区块信息 |
-| 载荷修复 | 内置或显式 JSON 配置通过校验的 EXE | 按配置定位 VM 修改、复制 ABI 和运行兼容；复用恢复清单，已支持的内置配置可捕获 | 含 `.repair` 节的 EXE 及差异、验证、回滚文件 |
+| 载荷修复 | 通过载荷流程输入校验的 EXE | 复用校验清单；无清单时隔离捕获并恢复载荷 | 含 `.repair` 节的 EXE 及差异、验证、回滚文件 |
 | Enigma 静态恢复 | 受支持的 x86/x64 Enigma PE | 自动追踪入口和 Loader、识别完整布局、恢复导入与启动代码、重建 PE 并提取 EVB | 重建 EXE、恢复节和 EVB 文件 |
 | Enigma runtime / VM | 受保护 EXE 或已提取的 RVA 映射 runtime DLL | 独立提取、扫描入口、恢复控制流和宿主语义、优化并生成原生代码 | runtime DLL、入口 RVA、汇编列表或机器码 |
 | 原生调用修复 | 通过原生调用流程输入校验的 EXE | 静态生成带字节保护检查的跳板并重新封装引擎 | 含 `.repair` 和 `.epack` 节的 EXE 及事务文件 |
@@ -21,36 +32,38 @@ ExeRepair 是用于本地 EXE 容器检查、内容提取、载荷恢复和副�
 修复前检查文件长度、SHA-256、结构和原始字节，处理参数由相应流程管理。
 文件名不作为输入身份的判定依据。结构校验、补丁重放与实际运行分别记录。
 
-## 安装与依赖
+## 源码安装与依赖
 
-在项目根目录运行：
+直接运行 `main.py` 即可打开桌面界面。首次运行若本项目没有 `runtime` 目录，
+会自动联网安装拖放组件和汇编器，安装成功后继续打开界面：
 
 ```powershell
-# 安装到当前选用的 Python 环境；源码不需要自带 .venv
-python -m pip install -e .
 python main.py
-
-# 需要独立开发环境时再创建 .venv
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -e .
-
-# 首次载荷捕获和恢复所需的可选依赖
-.\.venv\Scripts\python -m pip install -e ".[recovery]"
-
-# 开发测试与静态检查
-.\.venv\Scripts\python -m pip install -e ".[dev]"
-
-# 可选机器码回归环境
-.\.venv\Scripts\python -m pip install -e ".[dev,verification]"
 ```
 
-基础安装包含 `keystone-engine`，用于 Windows 兼容入口的机器码生成，
-不再要求为了已恢复清单的重建而安装完整 recovery 扩展。
-直接运行或双击 `main.py` 时，入口会在从系统 Python 启动的情况下优先使用
-本项目已有的 `.venv`；已激活其他虚拟环境时保留当前选择。
-没有项目 `.venv` 时直接使用当前 Python，基础安装同样支持生成兼容副本。
-发布源码无需包含 `.venv`；依赖由 `pyproject.toml` 声明并在安装时解析。
-入口不会安装依赖或改写全局 Python 环境。首次使用按上面的命令安装到所选环境。
+已有 `runtime` 时跳过安装。安装过程不生成日志文件；失败时直接显示原因，下次启动重新尝试。
+只有完整安装成功才创建正式 `runtime`，避免中断后留下半成品。
+`main.py` 按自身所在目录加载 `runtime`，从其他工作目录启动也有效。
+该目录只包含独立安装的第三方依赖，不读取其他项目的 `.venv`，不向系统 Python 安装包。
+需要 Python 自带的 Tkinter；修改源码直接生效。冻结 EXE 继续使用其打包依赖。
+已有恢复清单仍从目标 EXE 相邻的 `.exerepair` 目录读取，并重新校验每个载荷。
+上述最小依赖支持 GUI、拖放和已恢复清单重放；首次捕获仍需下表中的可选恢复依赖。
+
+源码开发在项目根目录运行以下命令，将环境放在项目之外；环境目录无需随程序分发：
+
+```powershell
+python -m venv ..\exerepair-build\python
+..\exerepair-build\python\Scripts\python -m pip install -e .
+
+# 首次载荷捕获和恢复所需的可选依赖
+..\exerepair-build\python\Scripts\python -m pip install -e ".[recovery]"
+
+# 开发测试与静态检查
+..\exerepair-build\python\Scripts\python -m pip install -e ".[dev]"
+
+# 可选机器码回归环境
+..\exerepair-build\python\Scripts\python -m pip install -e ".[dev,verification]"
+```
 
 | 依赖 / 环境 | 用途 | 何时需要 |
 | --- | --- | --- |
@@ -61,7 +74,7 @@ python -m venv .venv
 | NumPy、Numba | CPU 筛选与校验 | 首次载荷恢复 |
 | OpenCL 驱动 | GPU 结构筛选 | 选择 GPU 后端；驱动不由 pip 安装 |
 | Enigma 静态恢复的 NumPy、Numba | CPU section salt 候选筛选；缺少时退回有界纯 Python 校验 | 未知 section salt 的 Enigma 恢复 |
-| Capstone、Keystone | x86/x64 静态解码和原生生成；Keystone 也生成 Windows 兼容入口 | Keystone 属于基础依赖；Capstone 用于可选 Enigma 分析 |
+| Capstone、Keystone | x86/x64 静态解码和原生生成 | Enigma 引导、布局与 VM 分析 |
 | CuPy、NVRTC / WGPU | 设备筛选器编译和执行 | 选择对应可选搜索后端 |
 | 内置 aPLib DLL | 引擎重压缩 | 修复流程；按 Python 位数选择 DLL |
 | pytest、Ruff | 回归与静态检查 | 开发验证 |
@@ -80,15 +93,15 @@ python -m venv .venv
 先创建项目虚拟环境，再按需要选择依赖；驱动由系统提供。
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -e ".[analysis]"
+python -m venv ..\exerepair-build\python
+..\exerepair-build\python\Scripts\python -m pip install -e ".[analysis]"
 
 # 需要对应设备时再选装
-.\.venv\Scripts\python -m pip install -e ".[cuda]"
-.\.venv\Scripts\python -m pip install -e ".[wgpu]"
+..\exerepair-build\python\Scripts\python -m pip install -e ".[cuda]"
+..\exerepair-build\python\Scripts\python -m pip install -e ".[wgpu]"
 
 # 按兼容设备准备当前环境内的 CUDA 组件，并校验下载摘要
-.\.venv\Scripts\python tools\prepare_cuda_runtime.py
+..\exerepair-build\python\Scripts\python tools\prepare_cuda_runtime.py
 ```
 
 安装包包含项目模块、设备筛选代码和现有 aPLib 发行包。CUDA 准备按官方清单校验 SHA-256 与长度，只保存局部 NVRTC/builtins、头文件和许可。Windows 和 Linux 分别加载当前环境中的 DLL 或共享库。详细接口、布局 JSON 和支持边界见 [Enigma 静态分析](docs/ENIGMA_STATIC_ENGINE.md)。
@@ -118,17 +131,6 @@ python -m exerepair .\game\TARGET.exe -o .\output\TARGET_crack.exe `
 已有恢复清单时可用 `--recovery-manifest .\.exerepair\target\recovered-payloads.json`
 跳过捕获和搜索；清单会在重放前重新计算每个文件的 CRC32 与 SHA-256。
 
-### 可配置的载荷适配
-
-可通过 `--repair-profile` 加载已验证的外部 JSON，不需要为每个输入修改工具源码。
-配置统一描述 VM 表及记录修改、描述符寄存器和字段布局、复制目标寄存器、RET N
-栈清理，以及独立的 Windows 目录查询回退和临时子目录。构建器支持不同 PE32 首选
-基址，继续核对输入身份、原字节、PE 范围、压缩容量及补丁重放。
-
-外部配置须配合已验证的恢复清单，不自动捕获未知输入。
-适配范围、字段模板及 Python 导出接口见
-[可配置的载荷修复](docs/PAYLOAD_REPAIR_PROFILES.md)。
-
 ## 快速使用
 
 以下命令中的文件名及相对目录是示例输入，应替换为实际文件。
@@ -149,10 +151,6 @@ python -m exerepair TARGET.exe
 
 # 使用自行验证的通用光盘检查配置，不修改工具的内置配置表
 python -m exerepair TARGET.exe --disc-profile .\local-profile.json -o .\output\OUTPUT.exe
-
-# 使用自行验证的载荷修复计划及恢复清单
-python -m exerepair TARGET.exe --repair-profile .\repair-profile.json `
-  --recovery-manifest .\cache\recovered-payloads.json -o .\output\OUTPUT.exe
 
 # 指定独立输出和恢复缓存
 python -m exerepair TARGET.exe -o .\output\OUTPUT.exe --work-dir .\cache
@@ -204,8 +202,8 @@ python -m exerepair --help
 | `--gui` | 关闭 | 进入 GUI；可携带初始输入文件 |
 | `--force` | 关闭 | 仅修复事务使用，允许替换不同的已存在产物 |
 | `--disc-profile` | 无 | 显式加载外部光盘检查 JSON；必须与目标完整摘要和长度匹配 |
-| `--repair-profile` | 无 | 显式加载外部载荷修复 JSON；校验身份、VM 修改和复制 ABI；与光盘、Enigma、运行模式互斥 |
-| `--recovery-manifest` | 自动检查当前工作目录中的缓存 | 载荷修复清单；原生调用配置拒绝此选项 |
+| `--repair-profile` | 自动检查源 EXE 缓存目录中的 `repair-profile.json` | 外部载荷修复 JSON；完整摘要、长度、引擎和原字节均需匹配 |
+| `--recovery-manifest` | 自动检查源 EXE 缓存目录 | 载荷修复清单；原生调用配置拒绝此选项 |
 | `--enigma` | 关闭 | 进入 Enigma 静态配置/节恢复；与运行、GUI、载荷清单及强制覆盖互斥 |
 | `--mode` | `unpack` | `unpack`、`runtime`、`scan`、`devirt`；指定后自动进入 Enigma 静态流程 |
 | `rva` | 无 | `devirt` 必填的十六进制 VM 入口 RVA；可带 `0x` 前缀 |
@@ -214,7 +212,7 @@ python -m exerepair --help
 | `--enigma-loader` | 自动提取 | 外部已解密的 RVA 映射 Loader DLL |
 | `--mod` | 自动选择 | Enigma 搜索后端 `cuda`、`wgpu`、`cpu`；与显式 `--backend` 二选一 |
 | `--enigma-salt` | 自动搜索 | 已知 32 位 section salt；传入后跳过候选搜索 |
-| `--work-dir` | 输出目录下 `.exerepair/<输入摘要前12位>` | 缓存、搜索游标和隔离捕获目录 |
+| `--work-dir` | 源 EXE 目录下 `.exerepair/<输入摘要前12位>` | 缓存、搜索游标和隔离捕获目录；独立输出仍复用源目录缓存 |
 | `--aplib-dll` | 内置匹配架构 DLL | 显式指定压缩器库；环境变量 `EXEREPAIR_APLIB_DLL` 也可提供 |
 | `--backend` | `auto` | Enigma 按 CUDA、WGPU、OpenCL、CPU 选择；既有载荷修复使用 OpenCL/CPU；显式设备不自动降级 |
 | `--search-start` | `0` | 搜索起点；接受十进制或 `0x` 数值 |
@@ -226,16 +224,17 @@ CLI 成功或只读检查成功返回 `0`；应用层识别、读取、提取或
 参数解析失败也返回 `2`。GUI 返回值由其主事件循环结束后的入口返回值决定。
 外部光盘配置可随 `--gui` 指定；字段、适用边界与示例见
 [光盘检查流程](docs/DISC_CHECK_REPAIR.md#外部配置)。
-外部载荷配置也可随 `--gui` 指定，并使用相同的恢复清单和发布服务。
 
 ## 桌面流程
 
 1. 拖入 EXE 或点击“选择文件”；加载任务在工作线程中执行。
-2. 容器匹配后显示版本、Overlay、主程序、区块及模式，按钮为“提取”。
-3. 通用结构先显示“待运行时确认”。如资源不在 EXE 所在目录，可点击
+2. 配置驱动的载荷修复可自动发现相邻配置，也可点击“修复配置…”和“恢复清单…”选择 JSON。
+   点击“自动匹配”清除手选路径；配置按内容匹配，与文件名无关。
+3. 容器匹配后显示版本、Overlay、主程序、区块及模式，按钮为“提取”。
+4. 通用结构先显示“待运行时确认”。如资源不在 EXE 所在目录，可点击
    “资源目录…”选择对应版本的资源；“恢复默认”清除该选择。
-4. 点击“修复副本”启动临时验证；处理时按钮禁用。
-5. 查看输出位置、失败信息和日志。检查失败时显示原因，不执行后续写入。
+5. 点击“修复副本”执行相应流程；处理时按钮禁用。外部载荷配置复用已验证清单，不启动捕获。
+6. 查看输出位置、失败信息和日志。检查失败时显示原因，不执行后续写入。
 
 默认输出在源 EXE 旁，名为 `原文件名_crack.exe`；选择资源目录后默认输出
 在所选目录。通过 API 显式传入输出路径时，以显式路径为准。原 EXE 不覆盖。
@@ -302,14 +301,6 @@ repaired = repairs.repair(
 )
 print(repaired.output_sha256)
 
-# 已验证的外部载荷计划，不向内置配置表注册
-repaired = repairs.repair(
-    "TARGET.exe",
-    Path("output") / "OUTPUT.exe",
-    repair_profile=Path("repair-profile.json"),
-    manifest=Path("cache") / "recovered-payloads.json",
-)
-
 # Enigma 自动引导、布局、完整 PE 和 EVB 恢复
 enigma = EnigmaService()
 inspection = enigma.inspect("TARGET.exe")
@@ -351,13 +342,17 @@ print(native.architecture, native.entries, native.relocations)
 ## 开发验证
 
 ```powershell
-.\.venv\Scripts\python -B -m pytest -q -p no:cacheprovider
-.\.venv\Scripts\python -m ruff check --no-cache exerepair tests tools
-.\.venv\Scripts\python -m exerepair --help
-.\.venv\Scripts\python tools\build_release.py
+..\exerepair-build\python\Scripts\python -B -m pytest -q -p no:cacheprovider
+..\exerepair-build\python\Scripts\python -m ruff check --no-cache exerepair tests tools
+..\exerepair-build\python\Scripts\python -m exerepair --help
+..\exerepair-build\python\Scripts\python tools\build_release.py
+
+# GUI 和命令行单文件 EXE，共用相同引擎；仅在本地构建环境安装构建依赖
+..\exerepair-build\python\Scripts\python -m pip install -e ".[recovery,analysis,release]"
+..\exerepair-build\python\Scripts\python tools\build_exe.py --work-dir ..\exerepair-build\freeze
 
 # 有兼容设备时，可在构建前准备局部 CUDA 组件
-.\.venv\Scripts\python tools\build_release.py --cuda
+..\exerepair-build\python\Scripts\python tools\build_release.py --cuda
 ```
 
 测试包括格式边界、载荷摘要、补丁重放、原文件保护、界面控制器及后端资源生命周期。

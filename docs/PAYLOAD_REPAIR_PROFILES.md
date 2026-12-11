@@ -20,13 +20,31 @@ python -m exerepair --gui --repair-profile .\repair-profile.json `
 ```
 
 `--repair-profile` 与 `--disc-profile`、`--enigma` / `--mode`、`--run` 互斥。
-Windows 兼容入口生成使用基础依赖 `keystone-engine`；源项目的 `main.py`
-从系统 Python 启动时可使用已存在的项目 `.venv`；没有该目录时使用当前 Python。
-源码发布不需要包含 `.venv`，在所选环境执行 `python -m pip install -e .` 即安装基础依赖。
+独立 `ExeRepair.exe` / `ExeRepair-cli.exe` 内置运行环境，无需 Python 或虚拟环境目录。
+源码入口 `main.py` 直接使用当前解释器；Windows 兼容入口生成使用基础依赖 `keystone-engine`。
+源码开发可将环境放在项目之外，在所选环境执行 `python -m pip install -e .`。
+
+未显式指定配置时，工具按源 EXE 的内容 SHA-256 查找：
+
+```text
+游戏目录/
+  TARGET.exe
+  .exerepair/
+    <完整输入 SHA-256 的前12位>/
+      repair-profile.json
+      recovered-payloads.json
+      payload-00.bin
+      ...
+```
+
+发现路径后仍校验完整 SHA-256 和大小；错误配置会明确报错，不回退到结构猜测。
+EXE 改名不影响匹配。自定义输出目录仍默认复用源目录的缓存；`--work-dir` 可以另选清单目录。
+桌面界面的“修复配置…”和“恢复清单…”与 CLI 使用同一套加载与校验逻辑。
 外部配置不注册到 `PROFILES`，不回退到容器提取，也不启动未知输入的捕获流程。
 修复须提供已验证的恢复清单，或在 `--work-dir` 的对应缓存中已有
 `recovered-payloads.json`。清单中的每个载荷都会重新读取并验证 CRC32 与 SHA-256。
 只读检查不证明 VM 修改、回封或最终程序运行成功；这些验证在后续阶段执行。
+这一机制支持新增配置，不代表未知游戏无需分析就能首次恢复载荷。
 
 ## 配置字段
 

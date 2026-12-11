@@ -82,7 +82,7 @@ def _recovery_options(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="exerepair",
-        description="视觉小说 EXE 恢复工具（容器提取 / 单样本修复）",
+        description="EXE 恢复工具（容器提取 / 配置驱动修复）",
     )
     _path_options(parser)
     _recovery_options(parser)
@@ -193,6 +193,8 @@ def _inspect_or_repair(target: Path, args) -> int:
     profile = inspection.profile
     print(f"修复配置: {profile.name}")
     print(f"原始 SHA256: {profile.baseline_sha256}")
+    if getattr(inspection, "repair_profile_path", None) is not None:
+        print(f"配置文件: {inspection.repair_profile_path}")
     if isinstance(profile, DiscCheckProfile):
         if profile.requires_runtime_discovery:
             print("修复类型: 待运行时验证的光盘检查候选；将运行临时副本并复制部分相邻数据，临时目录不是安全沙箱")

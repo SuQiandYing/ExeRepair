@@ -533,7 +533,7 @@ def test_copy_abi_supports_other_registers_layouts_and_callee_cleanup(mode, desc
     result = subprocess.run([sys.executable, "-B", "-c", (
         "from tests.test_runtime_repair import _verify_helper; "
         f"_verify_helper({mode!r}, abi_case={abi!r})"
-    )], capture_output=True)
+    )], capture_output=True, check=False)
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     assert not result.stderr, result.stderr.decode(errors="replace")
 

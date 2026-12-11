@@ -19,6 +19,7 @@ analysis = ["capstone>=5,<6"]
 cuda = ["numpy>=2", "cupy-cuda12x>=13", "nvidia-cuda-nvrtc-cu12>=12", "nvidia-cuda-runtime-cu12>=12"]
 wgpu = ["numpy", "wgpu>=0.33,<0.34"]
 dev = ["pytest", "ruff", "build", "capstone>=5,<6"]
+release = ["pyinstaller>=6.16,<7"]
 verification = ["unicorn"]
 
 [project.scripts]

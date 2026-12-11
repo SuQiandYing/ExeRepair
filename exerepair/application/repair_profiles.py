@@ -5,13 +5,20 @@ from dataclasses import asdict
 from pathlib import Path
 
 from ..domain.recovery import (
-    GuardedEngineEdit, PayloadSpec, RecoveryError, RepairProfile,
-    RuntimeCopyABI, WindowsRuntimeCompat,
+    GuardedEngineEdit,
+    PayloadSpec,
+    RecoveryError,
+    RepairProfile,
+    RuntimeCopyABI,
+    WindowsRuntimeCompat,
 )
 from ..workflows.directory_compat import validate_windows_compat
-from ..workflows.repair import runtime_copy_abi, validate_copy_abi, windows_runtime_compat
+from ..workflows.repair import (
+    runtime_copy_abi,
+    validate_copy_abi,
+    windows_runtime_compat,
+)
 from .profile_json import fields, hex_bytes, read_profile_document, sha256_field, uint32
-
 
 _LABEL = "外部载荷修复配置"
 _INTEGER_FIELDS = ("baseline_size", "engine_base_delta", "vm_table_offset", "vm_table_count",

@@ -26,9 +26,7 @@
 | `test_pe.py` / `test_pe_overlapping_raw.py` | PE32/PE32+、截断、位数、Raw 重叠、RVA 范围 |
 | `test_stub.py` / `test_crypto.py` | 容器版本、CRC、名称、签名、XOR 和算法向量 |
 | `test_application.py` / `test_program.py` | 加载、提取、资源、伴随文件、逐项失败和结果对象 |
-| `test_runtime_repair.py` | BCJ、清单摘要、补丁重放、别名、事务发布、VM 锚点及多寄存器 / 布局 / RET N 调用约定 |
-| `test_repair_profiles.py` | 外部载荷 JSON、完整合成 PE 的实际构建、不同首选基址、大小溢出、身份和证据保护、CLI / API / 桌面路由 |
-| `test_directory_compat.py` | 原生查询结果保留、旧错误回退、标志转换、IAT 保护、独立临时目录、Unicode 与容量边界 |
+| `test_runtime_repair.py` | BCJ、清单摘要、补丁重放、别名、事务发布和 helper 调用约定 |
 | `test_native_repair.py` / `test_native_discovery.py` | 原生跳板、字节保护、重定位、输入证据及临时探测生命周期 |
 | `test_disc_*.py` / `test_portable_setup.py` | 光盘结构、外部配置、安装目录兼容、Unicode、运行时证据和事务发布 |
 | `test_opencl_filter.py` | 后端缓冲区复用、输入更新、扩容释放和参数边界 |
@@ -40,18 +38,18 @@
 在项目环境内安装开发依赖：
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -e ".[dev,verification]"
-.\.venv\Scripts\python -B -m pytest -q -p no:cacheprovider
-.\.venv\Scripts\python -m ruff check --no-cache exerepair tests tools
+python -m venv ..\exerepair-build\python
+..\exerepair-build\python\Scripts\python -m pip install -e ".[dev,verification]"
+..\exerepair-build\python\Scripts\python -B -m pytest -q -p no:cacheprovider
+..\exerepair-build\python\Scripts\python -m ruff check --no-cache exerepair tests tools
 ```
 
 设备验证需要对应的可选依赖和实际设备：
 
 ```powershell
-.\.venv\Scripts\python -m pip install -e ".[cuda,wgpu]"
+..\exerepair-build\python\Scripts\python -m pip install -e ".[cuda,wgpu]"
 $env:EXEREPAIR_TEST_GPU = "1"
-.\.venv\Scripts\python -B -m pytest tests/test_enigma_devices.py -q -p no:cacheprovider
+..\exerepair-build\python\Scripts\python -B -m pytest tests/test_enigma_devices.py -q -p no:cacheprovider
 ```
 
 默认不初始化 GPU；显式启用后设备不可用会导致验证失败。Unicorn 仅用于指令执行验证，不属于产品运行依赖。缺少它时相关测试明确跳过。两项原生发现测试可通过 `EXEREPAIR_TP03_FIXTURE` 指向本地匹配样本，否则跳过；跳过项不计作验收通过。

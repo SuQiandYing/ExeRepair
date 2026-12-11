@@ -26,16 +26,16 @@ VM 分析保留宿主地址与私有分析地址的区别。只有重建后仍�
 在项目环境中安装：
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -e ".[analysis]"
+python -m venv ..\exerepair-build\python
+..\exerepair-build\python\Scripts\python -m pip install -e ".[analysis]"
 
 # 按设备和用途选装
-.\.venv\Scripts\python -m pip install -e ".[recovery,cuda,wgpu]"
+..\exerepair-build\python\Scripts\python -m pip install -e ".[recovery,cuda,wgpu]"
 
 # 有兼容设备时，下载并准备当前环境内的 CUDA 编译组件
-.\.venv\Scripts\exerepair-cuda
+..\exerepair-build\python\Scripts\exerepair-cuda
 # 源码目录也可使用
-.\.venv\Scripts\python tools\prepare_cuda_runtime.py
+..\exerepair-build\python\Scripts\python tools\prepare_cuda_runtime.py
 ```
 
 `analysis` 包含 Capstone 和 Keystone；`recovery` 增加捕获与 CPU 加速依赖。CUDA 筛选通过 CuPy/NVRTC 编译，WGPU 通过设备 API 编译 WGSL。驱动由系统提供。
@@ -113,15 +113,15 @@ python -m exerepair TARGET.exe --enigma --enigma-metadata-rva 0x2040 `
 | `gpu_filter` / `cuda_runtime` | 设备筛选、局部组件准备和资源生命周期 |
 
 ```powershell
-.\.venv\Scripts\python -B -m pytest -q -p no:cacheprovider
-.\.venv\Scripts\python -m ruff check --no-cache exerepair tests tools
+..\exerepair-build\python\Scripts\python -B -m pytest -q -p no:cacheprovider
+..\exerepair-build\python\Scripts\python -m ruff check --no-cache exerepair tests tools
 
 # 设备和可选依赖均可用时启用实机设备验收
 $env:EXEREPAIR_TEST_GPU = "1"
-.\.venv\Scripts\python -B -m pytest tests/test_enigma_devices.py -q -p no:cacheprovider
+..\exerepair-build\python\Scripts\python -B -m pytest tests/test_enigma_devices.py -q -p no:cacheprovider
 
 # 隔离构建源码包及 wheel；可选阶段按设备准备 CUDA
-.\.venv\Scripts\python tools\build_release.py --cuda
+..\exerepair-build\python\Scripts\python tools\build_release.py --cuda
 ```
 
 验收覆盖寄存器、标志、栈、宿主内存、控制流、数据别名、重定位、完整 PE 重建及自动 Loader context 下的 EVB 发布。机器码在独立验证进程内执行，产品静态流程不使用辅助可执行程序。Windows 校验和还与系统映像辅助函数交叉检查。

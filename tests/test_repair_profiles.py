@@ -1,17 +1,22 @@
 from __future__ import annotations
 
-from dataclasses import replace
 import json
 import os
 import struct
 import zlib
+from dataclasses import replace
 
 import pytest
 
 from exerepair import cli
 from exerepair.api import load_repair_profile, repair_profile_document
 from exerepair.application.recovery import RepairService, save_payload_manifest
-from exerepair.domain.recovery import GuardedEngineEdit, PayloadSpec, RecoveredPayload, RecoveryError
+from exerepair.domain.recovery import (
+    GuardedEngineEdit,
+    PayloadSpec,
+    RecoveredPayload,
+    RecoveryError,
+)
 from exerepair.formats.enigma import PEImage, bcj_transform
 from exerepair.ui.viewmodel import ConsoleController, WorkflowKind
 from exerepair.workflows.profiles import PROFILES
@@ -147,8 +152,8 @@ def test_new_section_uses_mapped_extent_of_oversized_protector_container(raw_siz
 
 def _windows_image_mapping_error(path):
     import ctypes
-    from ctypes import wintypes
     import msvcrt
+    from ctypes import wintypes
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateFileMappingW.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,

@@ -181,6 +181,7 @@ class RepairInspection:
     image_base: int
     size_of_image: int
     section_count: int
+    repair_profile_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

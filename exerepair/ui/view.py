@@ -40,8 +40,8 @@ class MainWindow:
         self._events: SimpleQueue[tuple[object, ...]] = SimpleQueue()
 
         root.title("ExeRepair")
-        root.geometry("760x560")
-        root.minsize(640, 480)
+        root.geometry("800x650")
+        root.minsize(680, 560)
         root.configure(background=BG)
         self._build()
         self.render(self.controller.state)
@@ -62,9 +62,8 @@ class MainWindow:
         top = ttk.Frame(frame, style="Main.TFrame")
         top.grid(row=0, column=0, sticky="ew")
         top.columnconfigure(1, weight=1)
-        ttk.Button(top, text="选择文件…", command=self.select_file).grid(
-            row=0, column=0, padx=(0, 10)
-        )
+        self.file_button = ttk.Button(top, text="选择文件…", command=self.select_file)
+        self.file_button.grid(row=0, column=0, padx=(0, 10))
         self.path_label = ttk.Label(
             top, text="拖入 EXE 到窗口，或点击选择", style="Muted.TLabel"
         )
@@ -82,6 +81,13 @@ class MainWindow:
             resource, text="恢复默认", command=self.clear_resource_directory, state="disabled"
         )
         self.resource_clear.grid(row=0, column=1, padx=(8, 0))
+
+        self.profile_button, self.profile_label, self.profile_clear = self._file_option(
+            top, 2, "修复配置…", self.select_repair_profile, self.clear_repair_profile
+        )
+        self.manifest_button, self.manifest_label, self.manifest_clear = self._file_option(
+            top, 3, "恢复清单…", self.select_recovery_manifest, self.clear_recovery_manifest
+        )
 
         status = tk.Frame(
             frame, background=PANEL, highlightbackground=LINE, highlightthickness=1
@@ -130,6 +136,18 @@ class MainWindow:
 
         self._register_drop()
 
+    def _file_option(self, parent, row, text, select, clear):
+        button = ttk.Button(parent, text=text, command=select)
+        button.grid(row=row, column=0, sticky="w", padx=(0, 10), pady=(8, 0))
+        field = ttk.Frame(parent, style="Main.TFrame")
+        field.grid(row=row, column=1, sticky="ew", pady=(8, 0))
+        field.columnconfigure(0, weight=1)
+        label = ttk.Label(field, style="Muted.TLabel", anchor="w")
+        label.grid(row=0, column=0, sticky="ew")
+        clear_button = ttk.Button(field, text="自动匹配", command=clear)
+        clear_button.grid(row=0, column=1, padx=(8, 0))
+        return button, label, clear_button
+
     def _register_drop(self) -> None:
         if TkinterDnD is not None and DND_FILES is not None:
             self.root.drop_target_register(DND_FILES)  # type: ignore[attr-defined]
@@ -143,6 +161,8 @@ class MainWindow:
         return "break"
 
     def select_file(self) -> None:
+        if self._busy:
+            return
         name = filedialog.askopenfilename(
             parent=self.root,
             title="选择目标 EXE",
@@ -150,6 +170,39 @@ class MainWindow:
         )
         if name:
             self.load_path(name)
+
+    def select_repair_profile(self) -> None:
+        self._select_recovery_file("选择修复配置", self.controller.set_repair_profile)
+
+    def clear_repair_profile(self) -> None:
+        if not self._busy:
+            self.controller.set_repair_profile(None)
+            self._reload_source()
+
+    def select_recovery_manifest(self) -> None:
+        self._select_recovery_file("选择恢复清单", self.controller.set_recovery_manifest)
+
+    def clear_recovery_manifest(self) -> None:
+        if not self._busy:
+            self.controller.set_recovery_manifest(None)
+            self._reload_source()
+
+    def _select_recovery_file(self, title, setter) -> None:
+        if self._busy:
+            return
+        name = filedialog.askopenfilename(
+            parent=self.root, title=title,
+            filetypes=(("JSON 配置", "*.json"), ("所有文件", "*.*")),
+        )
+        if name:
+            setter(name)
+            self._reload_source()
+
+    def _reload_source(self) -> None:
+        if self.controller.state.source_path:
+            self.load_path(self.controller.state.source_path)
+        else:
+            self.render(self.controller.state)
 
     def select_resource_directory(self) -> None:
         if self._busy or not self.controller.state.can_choose_resource_dir:
@@ -222,6 +275,21 @@ class MainWindow:
 
     def render(self, state: WorkbenchState) -> None:
         self.path_label.configure(text=state.source_path or "拖入 EXE 到窗口，或点击选择")
+        self.file_button.configure(state="disabled" if self._busy else "normal")
+        profile_path = (self.controller.recovery_options.get("repair_profile")
+                        or dict(state.details).get("配置文件"))
+        self.profile_label.configure(text=str(profile_path) if profile_path else "自动匹配")
+        manifest_path = self.controller.recovery_options.get("manifest")
+        self.manifest_label.configure(text=str(manifest_path) if manifest_path else "自动匹配已恢复载荷")
+        for button in (self.profile_button, self.manifest_button):
+            button.configure(state="disabled" if self._busy else "normal")
+        self.profile_clear.configure(
+            state="normal" if self.controller.recovery_options.get("repair_profile")
+            and not self._busy else "disabled"
+        )
+        self.manifest_clear.configure(
+            state="normal" if manifest_path and not self._busy else "disabled"
+        )
         self.status_title.configure(text=state.status_title)
         self.status_detail.configure(text=state.status_detail)
         color = {

@@ -160,8 +160,14 @@ class RepairService:
             raise RecoveryError("外部光盘配置与外部载荷修复配置不能同时指定")
         source = Path(target).expanduser().resolve(strict=True)
         data = source.read_bytes()
+        if repair_profile is None and disc_profile is None:
+            adjacent = source.parent / ".exerepair" / sha256(data)[:12] / "repair-profile.json"
+            if adjacent.is_file():
+                repair_profile = adjacent
+        profile_path = (Path(repair_profile).expanduser().resolve(strict=True)
+                        if repair_profile is not None else None)
         if repair_profile is not None:
-            profile = load_repair_profile(repair_profile)
+            profile = load_repair_profile(profile_path)
             if len(data) != profile.baseline_size or sha256(data) != profile.baseline_sha256:
                 raise RecoveryError("外部载荷修复配置与目标的完整 SHA-256 或长度不匹配")
         elif disc_profile is None:
@@ -172,7 +178,7 @@ class RepairService:
                 raise RecoveryError("外部光盘配置与目标的完整 SHA-256 或长度不匹配")
         pe = PEImage.parse(data)
         return RepairInspection(source, profile, pe.entry_rva, pe.image_base,
-                                pe.size_of_image, len(pe.sections))
+                                pe.size_of_image, len(pe.sections), profile_path)
 
     def repair(
         self,
@@ -199,6 +205,7 @@ class RepairService:
             profile_options["repair_profile"] = repair_profile
         inspection = self.inspect(target, **profile_options)
         source, profile = inspection.source_path, inspection.profile
+        repair_profile = inspection.repair_profile_path
         resource_dir = None
         if disc_resource_dir is not None:
             if not isinstance(profile, DiscCheckProfile):
@@ -218,7 +225,7 @@ class RepairService:
         if _aliases(destination, source):
             raise RecoveryError("输出必须是副本，不能覆盖原始样本或其硬链接")
         directory = (Path(work_dir).expanduser().resolve() if work_dir is not None
-                     else destination.parent / ".exerepair" / profile.baseline_sha256[:12])
+                     else source.parent / ".exerepair" / profile.baseline_sha256[:12])
         compressor = (None if isinstance(profile, DiscCheckProfile)
                       else self._compressor or AplibCompressor(aplib_dll))
         manifest_path = None

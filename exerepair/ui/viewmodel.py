@@ -104,6 +104,21 @@ class ConsoleController:
             else:
                 self.recovery_options["disc_resource_dir"] = Path(path)
 
+    def set_repair_profile(self, path: str | Path | None) -> None:
+        with self._lock:
+            if path is None:
+                self.recovery_options.pop("repair_profile", None)
+            else:
+                self.recovery_options.pop("disc_profile", None)
+                self.recovery_options["repair_profile"] = Path(path)
+
+    def set_recovery_manifest(self, path: str | Path | None) -> None:
+        with self._lock:
+            if path is None:
+                self.recovery_options.pop("manifest", None)
+            else:
+                self.recovery_options["manifest"] = Path(path)
+
     # -- loading -----------------------------------------------------------
 
     def begin_load(self, path: str | Path) -> WorkbenchState:
@@ -153,6 +168,7 @@ class ConsoleController:
                 return self._fail("无法识别文件", "文件不符合支持的容器、修复配置或 PE32 结构")
             return self._fail("此版本尚无单样本修复配置", str(error))
         profile = inspection.profile
+        profile_path = inspection.repair_profile_path
         native = isinstance(profile, NativeCallProfile)
         disc = isinstance(profile, DiscCheckProfile)
         pending_native = native and profile.requires_runtime_discovery
@@ -187,7 +203,7 @@ class ConsoleController:
             "临时目录不是安全沙箱。" if pending_native else
             "静态生成副本；无需 Frida/GPU 或压缩器。" if disc else
             "静态生成副本；无需 Frida/GPU 或密钥搜索。" if native else
-            "按外部配置与已校验载荷清单生成副本。" if self.recovery_options.get("repair_profile") is not None else
+            "按外部配置与已校验载荷清单生成副本。" if profile_path is not None else
             "首次需捕获/搜索；后续复用校验缓存。不会修改原始 EXE。"
         )
         if disc and profile.runtime_note:
@@ -200,14 +216,14 @@ class ConsoleController:
                 tone=StatusTone.INFO if pending_disc or pending_native else StatusTone.SUCCESS,
                 status_title=(
                     "通用结构待运行时确认" if pending_disc or pending_native else
-                    "单样本修复配置已匹配"
+                    "修复配置已匹配"
                 ),
                 status_detail=status_detail,
                 workflow=WorkflowKind.REPAIR,
                 rows=rows,
                 details=(
                     ("目标 SHA-256", profile.baseline_sha256),
-                ),
+                ) + ((("配置文件", str(profile_path)),) if profile_path is not None else ()),
                 logs=self._state.logs + (
                     self._line(
                         f"{'结构候选' if pending_disc or pending_native else '配置匹配'}："
