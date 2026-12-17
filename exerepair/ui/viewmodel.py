@@ -180,7 +180,9 @@ class ConsoleController:
             site_name = "原生调用"
             site = "运行时自动定位" if pending_native else f"RVA {profile.call_rva:#x}"
         else:
-            site_name, site = "已验证载荷", str(len(profile.payloads))
+            site_name, site = (("载荷恢复", "已校验静态元数据")
+                               if profile.static_metadata_rva is not None and not profile.payloads
+                               else ("已验证载荷", str(len(profile.payloads))))
         rows = (
             Row(("修复配置", profile.name), "ok"),
             Row((site_name, site), "ok"),
@@ -191,6 +193,7 @@ class ConsoleController:
                  "新增 .repair；保留原始密文与真实 CRC"), "info"),
             Row(("参考 EXE", "不需要；按当前样本结构定位"), "info"),
             Row(("激活值", "不读取、不搜索、不写入" if native or disc else
+                 "仅用于载荷恢复，不持久化" if profile.static_metadata_rva is not None else
                  "仅在恢复进程内存中使用，不写入"), "info"),
         )
         if disc and profile.runtime_note:
@@ -203,6 +206,8 @@ class ConsoleController:
             "临时目录不是安全沙箱。" if pending_native else
             "静态生成副本；无需 Frida/GPU 或压缩器。" if disc else
             "静态生成副本；无需 Frida/GPU 或密钥搜索。" if native else
+            "静态恢复载荷并生成副本；首次可能需要搜索，后续复用校验缓存。"
+            "不启动目标程序。" if profile.static_metadata_rva is not None else
             "按外部配置与已校验载荷清单生成副本。" if profile_path is not None else
             "首次需捕获/搜索；后续复用校验缓存。不会修改原始 EXE。"
         )

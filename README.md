@@ -1,18 +1,24 @@
 # ExeRepair
 
 ExeRepair 是用于本地 EXE 容器检查、内容提取、载荷恢复和副本修复的工具。
-提供独立 Windows EXE、命令行、桌面界面与 Python API。
-独立 EXE 无需安装 Python 或创建虚拟环境；仅源码运行与构建要求 Python **3.10 或更高版本**。
+提供桌面界面、命令行和 Python API。
 
-Windows 用户可直接双击 `dist\ExeRepair.exe`，或使用命令行版：
+运行需要 Python **3.10 或更高版本**，桌面界面需要 Tkinter。
+以下命令在包含 `main.py` 的项目根目录执行：
 
 ```powershell
-.\dist\ExeRepair-cli.exe TARGET.exe --inspect
-.\dist\ExeRepair-cli.exe TARGET.exe -o OUTPUT.exe
+# 打开桌面界面
+python main.py
+
+# 只读检查目标文件
+python main.py TARGET.exe --inspect
+
+# 生成修复副本
+python main.py TARGET.exe -o OUTPUT.exe
 ```
 
-每个 EXE 均可单独复制使用。运行依赖、拖放组件、汇编器、压缩器和捕获组件已打包；
-游戏资源、已恢复载荷和针对输入的修复配置保留在工具之外。
+`TARGET.exe` 是要处理的程序，`OUTPUT.exe` 是新生成的副本，需替换为实际路径。
+首次运行会按需准备项目本地依赖，详情见[源码运行与依赖](#源码运行与依赖)。
 
 ## 功能概览
 
@@ -32,20 +38,17 @@ Windows 用户可直接双击 `dist\ExeRepair.exe`，或使用命令行版：
 修复前检查文件长度、SHA-256、结构和原始字节，处理参数由相应流程管理。
 文件名不作为输入身份的判定依据。结构校验、补丁重放与实际运行分别记录。
 
-## 源码安装与依赖
+## 源码运行与依赖
 
-直接运行 `main.py` 即可打开桌面界面。首次运行若本项目没有 `runtime` 目录，
-会自动联网安装拖放组件和汇编器，安装成功后继续打开界面：
-
-```powershell
-python main.py
-```
+`main.py` 同时支持桌面和命令行操作，无需先创建虚拟环境。
+首次运行若本项目没有 `runtime` 目录，会自动联网安装拖放组件、汇编器和反汇编器，
+安装成功后继续执行所选操作。
 
 已有 `runtime` 时跳过安装。安装过程不生成日志文件；失败时直接显示原因，下次启动重新尝试。
 只有完整安装成功才创建正式 `runtime`，避免中断后留下半成品。
 `main.py` 按自身所在目录加载 `runtime`，从其他工作目录启动也有效。
 该目录只包含独立安装的第三方依赖，不读取其他项目的 `.venv`，不向系统 Python 安装包。
-需要 Python 自带的 Tkinter；修改源码直接生效。冻结 EXE 继续使用其打包依赖。
+修改源码后重新运行即可生效。
 已有恢复清单仍从目标 EXE 相邻的 `.exerepair` 目录读取，并重新校验每个载荷。
 上述最小依赖支持 GUI、拖放和已恢复清单重放；首次捕获仍需下表中的可选恢复依赖。
 
@@ -114,6 +117,25 @@ Unicode EXE 所在目录，不写入安装注册表，也不依赖启动时的�
 旧式 ANSI 注册表分派配置有不同的编码与工作目录限制，不能与此方案混用。
 兼容处理不补齐资源、不处理存档，也不替代普通启动和区域模拟启动的实际验收。
 
+### 通用 PE32 Enigma 载荷修复与 Windows 兼容
+
+对于受支持的 PE32 Enigma 寄存器调用族，工具会从当前 EXE 推导 VM 表、谓词、
+RC4 载荷调用和静态元数据地址，不需要按游戏名或输入摘要注册配置。
+调用 ABI、原生函数、元数据双重 MD5、载荷 CRC32 和解压结果必须通过校验；
+明文 SHA-256 在恢复后计算，后续从缓存读取时重新验证。
+这条流程不启动目标程序，也不等待 plugin.dll!executeAPI；首次搜索可能需要数分钟。
+
+支持的调用族同时启用 Windows 目录查询兼容、EXE 旁的 .exerepair/tmp 临时目录
+和启动前的 DPI 设置。游戏资源从修复 EXE 所在目录加载。源码启动可使用：
+
+```powershell
+python main.py ..\SiglusEngine.exe -o ..\SiglusEngine_fixed.exe
+```
+
+该机制已用当前 SiglusEngine 样本验证；同族其他布局通过结构验证后自动推导参数。
+其他保护版本或不同调用 ABI 需要另行适配。生成报告记录文件与结构验证；实际游戏运行
+单独验收，生成成功不表示所有游戏都已经过运行验证。
+
 ### 已验证的 PE32 Enigma 1.31 配置
 
 该配置通过完整输入 SHA-256 识别，兼容路径使用解压引擎内的谓词记录、原生 KSA/PRGA
@@ -124,7 +146,7 @@ Unicode EXE 所在目录，不写入安装注册表，也不依赖启动时的�
 ASLR 约束。示例命令只使用相对路径：
 
 ```powershell
-python -m exerepair .\game\TARGET.exe -o .\output\TARGET_crack.exe `
+python main.py .\game\TARGET.exe -o .\output\TARGET_crack.exe `
   --work-dir .\.exerepair\target
 ```
 
@@ -135,62 +157,63 @@ python -m exerepair .\game\TARGET.exe -o .\output\TARGET_crack.exe `
 
 以下命令中的文件名及相对目录是示例输入，应替换为实际文件。
 `TARGET.exe` 为输入，`OUTPUT.exe` 为新输出；不要将两者设置为同一个文件。
+命令均从项目根目录运行，使用 `main.py` 加载项目本地依赖。
 
 ```powershell
 # 只读检查
-python -m exerepair --inspect TARGET.exe
+python main.py --inspect TARGET.exe
 
 # 以 EXE 所在目录为工作目录启动，不修改输入文件
-python -m exerepair --run TARGET.exe
+python main.py --run TARGET.exe
 
 # 启动时传入参数；可重复指定 --launch-arg
-python -m exerepair --run TARGET.exe --launch-arg /windowed
+python main.py --run TARGET.exe --launch-arg /windowed
 
 # 自动识别并处理；默认生成 TARGET_crack.exe
-python -m exerepair TARGET.exe
+python main.py TARGET.exe
 
 # 使用自行验证的通用光盘检查配置，不修改工具的内置配置表
-python -m exerepair TARGET.exe --disc-profile .\local-profile.json -o .\output\OUTPUT.exe
+python main.py TARGET.exe --disc-profile .\local-profile.json -o .\output\OUTPUT.exe
 
 # 指定独立输出和恢复缓存
-python -m exerepair TARGET.exe -o .\output\OUTPUT.exe --work-dir .\cache
+python main.py TARGET.exe -o .\output\OUTPUT.exe --work-dir .\cache
 
 # 载荷配置：复用已有清单，不再捕获或搜索
-python -m exerepair TARGET.exe -o .\output\OUTPUT.exe --recovery-manifest .\cache\recovered-payloads.json
+python main.py TARGET.exe -o .\output\OUTPUT.exe --recovery-manifest .\cache\recovered-payloads.json
 
 # Enigma 自动入口、配置与 Loader 布局检查
-python -m exerepair TARGET.exe --enigma --inspect
+python main.py TARGET.exe --enigma --inspect
 
 # 自动恢复和重建；默认整体发布到相邻 unpack 目录
-python -m exerepair TARGET.exe --enigma
+python main.py TARGET.exe --enigma
 
 # 独立提取 runtime、列出注册 VM 入口
-python -m exerepair TARGET.exe --mode runtime -o .\output\runtime.dll
-python -m exerepair TARGET.exe --mode scan
+python main.py TARGET.exe --mode runtime -o .\output\runtime.dll
+python main.py TARGET.exe --mode scan
 
 # 从 scan 结果选择入口；默认输出汇编，.bin 输出机器码
-python -m exerepair TARGET.exe --mode devirt 0x1200 -o .\output\function.asm
-python -m exerepair TARGET.exe --mode devirt 0x1200 -o .\output\function.bin
+python main.py TARGET.exe 0x1200 --mode devirt -o .\output\function.asm
+python main.py TARGET.exe 0x1200 --mode devirt -o .\output\function.bin
 
 # 兼容旧 API：只提供手动元数据时，恢复节和可确认的 EVB，不宣称完整重建
-python -m exerepair TARGET.exe --enigma --enigma-metadata-rva 0x2040 -o .\output\sections_only
+python main.py TARGET.exe --enigma --enigma-metadata-rva 0x2040 -o .\output\sections_only
 
 # 已知 section salt 时跳过搜索；不会把盐值打印或写入输出
-python -m exerepair TARGET.exe --enigma --enigma-salt 0x12345678 -o .\output\TARGET_enigma
+python main.py TARGET.exe --enigma --enigma-salt 0x12345678 -o .\output\TARGET_enigma
 
 # 有界搜索；仅用于需要载荷恢复的配置
-python -m exerepair TARGET.exe -o .\output\OUTPUT.exe --backend cpu --search-start 0x0 --search-count 0x100000
+python main.py TARGET.exe -o .\output\OUTPUT.exe --backend cpu --search-start 0x0 --search-count 0x100000
 
 # 桌面入口
-exerepair-ui
 python main.py
 
 # 查看完整参数
-python -m exerepair --help
+python main.py --help
 ```
 
 不提供位置参数或指定 `--gui` 时，命令行启动桌面界面。
-已安装的 `exerepair` 命令与 `python -m exerepair` 使用相同参数。
+若已按开发安装步骤执行 `python -m pip install -e .`，也可使用 `python -m exerepair`、
+`exerepair` 或 `exerepair-ui`；它们使用安装环境中的依赖。
 
 ### 参数说明
 
@@ -347,10 +370,6 @@ print(native.architecture, native.entries, native.relocations)
 ..\exerepair-build\python\Scripts\python -m exerepair --help
 ..\exerepair-build\python\Scripts\python tools\build_release.py
 
-# GUI 和命令行单文件 EXE，共用相同引擎；仅在本地构建环境安装构建依赖
-..\exerepair-build\python\Scripts\python -m pip install -e ".[recovery,analysis,release]"
-..\exerepair-build\python\Scripts\python tools\build_exe.py --work-dir ..\exerepair-build\freeze
-
 # 有兼容设备时，可在构建前准备局部 CUDA 组件
 ..\exerepair-build\python\Scripts\python tools\build_release.py --cuda
 ```
@@ -358,6 +377,8 @@ print(native.architecture, native.entries, native.relocations)
 测试包括格式边界、载荷摘要、补丁重放、原文件保护、界面控制器及后端资源生命周期。
 部分机器码验证用例需要额外的 Unicorn 开发环境；具体依赖以对应测试导入为准。
 指令级回归不替代实际目标程序启动、资源加载与运行回滚验收。
+
+需要自行打包 Windows 工具 EXE 时，参见[可选构建说明](tools/README.md#可选自行构建-windows-exe)。
 
 ## 许可
 

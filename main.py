@@ -21,7 +21,7 @@ def prepare_source_runtime():
                 subprocess.run(
                     [sys.executable, "-m", "pip", "install", "--target", str(dependencies),
                      "--only-binary=:all:", "--no-compile", "--disable-pip-version-check",
-                     "tkinterdnd2>=0.4,<0.5", "keystone-engine>=0.9.2,<0.10"],
+                     "tkinterdnd2>=0.4,<0.5", "keystone-engine>=0.9.2,<0.10", "capstone>=5,<6"],
                     cwd=project, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, encoding="utf-8", errors="replace", check=True,
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,

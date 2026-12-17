@@ -203,6 +203,19 @@ def _edit_engine(
                   "expected_bytes": expected.hex(), "replacement_bytes": replacement.hex()})
 
 
+def predicate_record(return_operand: int) -> bytes:
+    return struct.pack(
+        "<18I", 0x60, 0, 0, 0x8D, 0x28, 0, 0x202000, 0x184, 0x8F,
+        0, 0, 0x2000, return_operand, 0, 0, 0, 0x200000, 0,
+    )
+
+
+TRUE_RECORD = struct.pack(
+    "<18I", 0x52, 0, 0, 0x8C, 1, 0, 0x200800, 0, 0x8F,
+    0, 0, 0x200800, 1, 0, 0, 0, 0x200000, 0,
+)
+
+
 def patch_gate(engine: bytes, profile: RepairProfile) -> tuple[bytearray, list[dict]]:
     """Only the verified dialog/predicate edits; useful for bounded capture too."""
     if sha256(engine) != profile.engine_sha256:
@@ -236,16 +249,10 @@ def patch_gate(engine: bytes, profile: RepairProfile) -> tuple[bytearray, list[d
     truth = _instruction(decoded, profile, profile.true_index)
     if predicate != profile.predicate_record_offset or truth != profile.true_record_offset:
         raise RecoveryError("注册谓词及现有 MOV AL,1 指令地址不匹配")
-    old_record = struct.pack(
-        "<18I", 0x60, 0, 0, 0x8D, 0x28, 0, 0x202000, 0x184, 0x8F,
-        0, 0, 0x2000, profile.predicate_return_operand, 0, 0, 0, 0x200000, 0,
-    )
+    old_record = predicate_record(profile.predicate_return_operand)
     if decoded[predicate:predicate + 72] != old_record:
         raise RecoveryError("待退休谓词 CALL 记录不匹配")
-    truth_record = struct.pack(
-        "<18I", 0x52, 0, 0, 0x8C, 1, 0, 0x200800, 0, 0x8F,
-        0, 0, 0x200800, 1, 0, 0, 0, 0x200000, 0,
-    )
+    truth_record = TRUE_RECORD
     if decoded[truth:truth + 72] != truth_record:
         raise RecoveryError("复用的 MOV AL,1 指令记录不匹配")
     table = profile.vm_table_offset

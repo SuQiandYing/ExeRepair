@@ -208,7 +208,9 @@ def _inspect_or_repair(target: Path, args) -> int:
         else:
             print("修复方法: 已定位的原生 executeAPI 调用；不捕获、不搜索密钥")
     else:
-        print(f"载荷数量: {len(profile.payloads)}")
+        if profile.static_metadata_rva is not None:
+            print("修复方法: 静态元数据恢复；不启动目标程序")
+        print(f"载荷数量: {len(profile.payloads)}" if profile.payloads else "载荷: 从已校验元数据恢复")
 
     if args.inspect:
         print("已完成静态检查；未启动进程或读取激活信息")

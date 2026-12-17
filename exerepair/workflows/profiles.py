@@ -9,6 +9,7 @@ from ..domain.recovery import (
 )
 from .disc_discovery import discover_disc_candidate
 from .native_discovery import discover_native_static
+from .payload_discovery import discover_payload_static
 
 
 ENIGMA_PE32_ZERO = RepairProfile(
@@ -268,6 +269,10 @@ def identify_profile(data: bytes) -> RepairProfile | NativeCallProfile | DiscChe
     for profile in PROFILES:
         if digest == profile.baseline_sha256 and len(data) == profile.baseline_size:
             return profile
+    try:
+        return discover_payload_static(data)
+    except RecoveryError:
+        pass
     try:
         return discover_native_static(data)
     except RecoveryError:

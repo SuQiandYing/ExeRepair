@@ -135,10 +135,15 @@ def _pe_fixture() -> tuple[bytes, PEImage, bytes]:
     return bytes(image), pe, payload
 
 
-def _configured_pe_fixture() -> tuple[bytes, PEImage, bytes]:
+def _configured_pe_fixture(*, salt: int | None = None) -> tuple[bytes, PEImage, bytes]:
     image, pe, payload = _pe_fixture()
+    if salt is not None:
+        encrypted = bytearray(image)
+        encrypted[0x400:0x410] = decipher(payload, section_key(bytes(range(16)), salt))
+        image = bytes(encrypted)
     descriptor = bytearray(80)
     descriptor[0] = 1
+    struct.pack_into("<I", descriptor, 4, 8 if salt is not None else 0)
     struct.pack_into("<I", descriptor, 8, len(payload))
     struct.pack_into("<I", descriptor, 12, len(payload))
     struct.pack_into("<I", descriptor, 16, 0x1000)

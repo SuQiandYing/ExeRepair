@@ -2,17 +2,19 @@
 
 本目录为独立开发脚本，不作为主程序运行时入口。
 
-## Windows 独立 EXE
+## 可选：自行构建 Windows EXE
 
-使用项目外的局部 Python 环境安装构建依赖，然后执行：
+在 Windows 上从项目根目录执行以下命令。
+先创建项目外的局部 Python 环境；已有该环境时可跳过第一行：
 
 ```powershell
+python -m venv ..\exerepair-build\python
 ..\exerepair-build\python\Scripts\python -m pip install -e ".[recovery,analysis,release]"
 ..\exerepair-build\python\Scripts\python tools\build_exe.py --work-dir ..\exerepair-build\freeze
 ```
 
-`build_exe.py` 从同一份源码与依赖分析生成单文件 GUI `dist/ExeRepair.exe`
-和命令行 `dist/ExeRepair-cli.exe`。产物内置 Python、Tk 拖放数据、aPLib 完整发行包、
+构建输出为 GUI `dist/ExeRepair.exe` 和命令行 `dist/ExeRepair-cli.exe`。
+产物内置 Python、Tk 拖放数据、aPLib 完整发行包、
 Keystone、Capstone、Frida、NumPy/Numba；CUDA/WGPU 仍是可选设备后端。
 两份 EXE 均可独立使用，无需源码目录或 Python 环境。
 脚本将 spec、中间文件和依赖版本清单写入 `--work-dir`，`--output` 可修改发行目录。

@@ -6,23 +6,25 @@
 
 ## 使用方式
 
+需要 Python 3.10 或更高版本。以下命令从包含 `main.py` 的项目根目录执行，
+由该入口加载项目本地依赖；依赖准备方式见[项目说明](../README.md#源码运行与依赖)。
+
 ```powershell
 # 只读检查输入身份、配置字段和 PE
-python -m exerepair TARGET.exe --inspect --repair-profile .\repair-profile.json
+python main.py TARGET.exe --inspect --repair-profile .\repair-profile.json
 
 # 已恢复清单与配置分别提供；输出使用独立文件
-python -m exerepair TARGET.exe --repair-profile .\repair-profile.json `
+python main.py TARGET.exe --repair-profile .\repair-profile.json `
   --recovery-manifest .\cache\recovered-payloads.json -o .\output\OUTPUT.exe
 
 # 同一配置和清单传给桌面控制器
-python -m exerepair --gui --repair-profile .\repair-profile.json `
+python main.py --gui --repair-profile .\repair-profile.json `
   --recovery-manifest .\cache\recovered-payloads.json
 ```
 
 `--repair-profile` 与 `--disc-profile`、`--enigma` / `--mode`、`--run` 互斥。
-独立 `ExeRepair.exe` / `ExeRepair-cli.exe` 内置运行环境，无需 Python 或虚拟环境目录。
-源码入口 `main.py` 直接使用当前解释器；Windows 兼容入口生成使用基础依赖 `keystone-engine`。
-源码开发可将环境放在项目之外，在所选环境执行 `python -m pip install -e .`。
+Windows 兼容入口生成使用基础依赖 `keystone-engine`。源码开发可将环境放在项目之外，
+在所选环境执行 `python -m pip install -e .` 后使用 `python -m exerepair`。
 
 未显式指定配置时，工具按源 EXE 的内容 SHA-256 查找：
 

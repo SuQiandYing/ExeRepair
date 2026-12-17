@@ -55,6 +55,7 @@ class RepairProfile:
     engine_base_delta: int
     vm_table_offset: int
     vm_table_count: int
+    # Static structure candidates have no plaintext hashes until recovery.
     payloads: tuple[PayloadSpec, ...]
     dialog_index: int | None = 0x26DE
     dialog_destination: int | None = 0x26E2
@@ -79,6 +80,7 @@ class RepairProfile:
     windows_directory_compat: bool = False
     copy_abi: RuntimeCopyABI | None = None
     windows_compat: WindowsRuntimeCompat | None = None
+    static_metadata_rva: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

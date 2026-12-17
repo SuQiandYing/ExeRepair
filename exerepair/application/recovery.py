@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shlex
 import tempfile
+from dataclasses import replace
 from typing import Callable
 
 from ..adapters.aplib import AplibCompressor
@@ -61,8 +62,8 @@ def load_payload_manifest(path: Path, original: bytes, profile) -> tuple[Recover
     if manifest.get("activation_component_written") is not False:
         raise RecoveryError("恢复清单未满足不持久化激活值的约束")
     rows = manifest.get("payloads", [])
-    if not isinstance(rows, list) or len(rows) != len(profile.payloads):
-        raise RecoveryError("恢复清单载荷数量不匹配")
+    if not isinstance(rows, list):
+        raise RecoveryError("恢复清单载荷记录必须是数组")
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("source_rva"), int):
             raise RecoveryError("恢复清单载荷记录缺少有效 source RVA")
@@ -73,6 +74,27 @@ def load_payload_manifest(path: Path, original: bytes, profile) -> tuple[Recover
     by_rva = {row["source_rva"]: row for row in rows}
     if len(by_rva) != len(rows):
         raise RecoveryError("恢复清单包含重复源 RVA")
+    sections = None
+    if profile.static_metadata_rva is not None:
+        from ..formats.enigma_unpack import (
+            StoredSection, decode_section, parse_configuration, stored_sections,
+        )
+        from ..workflows.payload_discovery import payload_spec
+
+        pe = PEImage.parse(original)
+        config = parse_configuration(original, pe, profile.static_metadata_rva)
+        sections = tuple(item for item in stored_sections(original, pe, config) if item.ciphertext)
+    if not profile.payloads and sections is not None:
+        if {item.descriptor.rva for item in sections} != set(by_rva):
+            raise RecoveryError("恢复清单与静态载荷集合不匹配")
+        # CRC, sizes, flags and locations come from the input metadata. Only
+        # the cached plaintext digest is read from the manifest and recomputed.
+        profile = replace(profile, payloads=tuple(
+            payload_spec(pe, item.descriptor, by_rva[item.descriptor.rva].get("sha256"))
+            for item in sections
+        ))
+    if len(rows) != len(profile.payloads):
+        raise RecoveryError("恢复清单载荷数量不匹配")
     payloads = []
     for spec in profile.payloads:
         row = by_rva.get(spec.source_rva)
@@ -90,6 +112,14 @@ def load_payload_manifest(path: Path, original: bytes, profile) -> tuple[Recover
     # It is intentionally ignored; it is never used for memory writes or packing.
     result = tuple(payloads)
     validate_payloads(original, profile, result)
+    if sections is not None:
+        if len(sections) != len(result):
+            raise RecoveryError("静态恢复清单载荷数量不匹配")
+        for section, payload in zip(sections, result):
+            if section.descriptor.rva != payload.spec.source_rva:
+                raise RecoveryError("静态恢复清单载荷顺序不匹配")
+            descriptor = replace(section.descriptor, flags=section.descriptor.flags & ~8)
+            decode_section(StoredSection(descriptor, payload.data))
     return result
 
 
@@ -265,6 +295,17 @@ class RepairService:
                 payloads = load_payload_manifest(manifest_path, original, profile)
             elif manifest is not None:
                 raise RecoveryError("指定的恢复清单不存在")
+            elif profile.static_metadata_rva is not None:
+                from ..adapters.static_recovery import recover_static_payloads
+
+                report_progress("正在从已验证的静态元数据恢复载荷")
+                payloads = recover_static_payloads(
+                    original, profile, backend=backend, start=search_start, count=search_count,
+                    progress=report_progress,
+                )
+                if not profile.payloads:
+                    profile = replace(profile, payloads=tuple(item.spec for item in payloads))
+                manifest_path = save_payload_manifest(directory, original, profile, payloads)
             elif repair_profile is not None:
                 raise RecoveryError("外部载荷修复配置需要已校验的恢复清单；请指定 --recovery-manifest")
             else:
@@ -285,6 +326,8 @@ class RepairService:
                 finally:
                     context.clear()
                 manifest_path = save_payload_manifest(directory, original, profile, payloads)
+            if not profile.payloads:
+                profile = replace(profile, payloads=tuple(item.spec for item in payloads))
             report_progress("重建运行时复制节，修改 VM 调用并验证引擎往返")
             built = build_repair(original, profile, payloads, compressor)
         paths = {

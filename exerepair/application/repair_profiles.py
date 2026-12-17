@@ -26,7 +26,7 @@ _INTEGER_FIELDS = ("baseline_size", "engine_base_delta", "vm_table_offset", "vm_
 _REQUIRED = frozenset(("format", "name", "baseline_sha256", "engine_sha256", "payloads", "gate",
                        *_INTEGER_FIELDS))
 _OPTIONAL = frozenset(("engine_edits", "copy_abi", "windows_compat", "allow_dynamic_base",
-                       "native_call_target_type"))
+                       "native_call_target_type", "static_metadata_rva"))
 _PREDICATE = frozenset(("predicate_index", "true_index", "predicate_record_offset",
                         "true_record_offset", "predicate_return_operand"))
 _DIALOG = frozenset(("dialog_index", "dialog_destination"))
@@ -152,6 +152,7 @@ def load_repair_profile(path: str | Path) -> RepairProfile:
                                        _boolean("dpi_aware", value.get("dpi_aware", False)))
         validate_windows_compat(windows)
     target_type = data.get("native_call_target_type")
+    metadata_rva = data.get("static_metadata_rva")
     return RepairProfile(
         name=_text("name", data["name"]),
         baseline_sha256=sha256_field("baseline_sha256", data["baseline_sha256"], _LABEL),
@@ -160,6 +161,7 @@ def load_repair_profile(path: str | Path) -> RepairProfile:
         native_call_target_type=None if target_type is None else _number("native_call_target_type", target_type),
         allow_dynamic_base=_boolean("allow_dynamic_base", data.get("allow_dynamic_base", False)),
         copy_abi=_copy_abi(data.get("copy_abi", {})), windows_compat=windows,
+        static_metadata_rva=None if metadata_rva is None else _number("static_metadata_rva", metadata_rva),
     )
 
 
@@ -185,4 +187,5 @@ def repair_profile_document(profile: RepairProfile) -> dict:
             "native_call_target_type": profile.native_call_target_type,
             "allow_dynamic_base": profile.allow_dynamic_base,
             "copy_abi": asdict(runtime_copy_abi(profile)),
+            "static_metadata_rva": profile.static_metadata_rva,
             "windows_compat": asdict(windows) if windows is not None else None}
