@@ -117,14 +117,13 @@ def test_external_dpi_policy_round_trips_and_installs_an_independent_entry(exter
     assert report["windows_dpi_aware_enabled"] is dpi
     assert report["dpi_awareness_policy"] == ("system-aware-before-original-entry" if dpi else None)
     assert report["windows_directory_compat_enabled"] is False
-    assert report["runtime_temp_scope"] is None
     assert (pe.entry_rva != PEImage.parse(original).entry_rva) is dpi
 
 
-def test_external_legacy_windows_policy_defaults_to_dpi_unaware(external):
+def test_external_directory_policy_defaults_to_dpi_unaware(external):
     _, config, _, _, profile, _ = external
     data = repair_profile_document(profile)
-    data["windows_compat"] = {"directory_query": True, "temp_subdirectory": ".exerepair/tmp"}
+    data["windows_compat"] = {"directory_query": True}
     config.write_text(json.dumps(data), encoding="utf-8")
     assert load_repair_profile(config).windows_compat.dpi_aware is False
 
@@ -263,7 +262,7 @@ def test_explicit_gate_edit_cannot_overlap_a_native_copy_call(external, tmp_path
 
 
 @pytest.mark.parametrize("damage", ["unknown", "missing", "nested", "digest", "bool-integer", "empty-payloads",
-                                     "duplicate-rva", "same-call", "copy-register", "temp-path", "gate", "explicit-empty"])
+                                     "duplicate-rva", "same-call", "copy-register", "directory-policy", "gate", "explicit-empty"])
 def test_external_payload_config_rejects_malformed_data(external, damage):
     _, config, _, _, profile, _ = external
     data = repair_profile_document(profile)
@@ -285,8 +284,8 @@ def test_external_payload_config_rejects_malformed_data(external, damage):
         data["prga_index"] = data["ksa_index"]
     elif damage == "copy-register":
         data["copy_abi"]["destination_register"] = "esp"
-    elif damage == "temp-path":
-        data["windows_compat"] = {"temp_subdirectory": "../tmp"}
+    elif damage == "directory-policy":
+        data["windows_compat"] = {"directory_query": "true"}
     elif damage == "gate":
         data["gate"]["mode"] = "unknown"
     else:

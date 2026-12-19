@@ -12,9 +12,9 @@ from exerepair.workflows.directory_compat import build_directory_compat
 
 
 def _verify_directory_compat(flags, relocated=False, wrong_slot=False, native_status=0xC0000010,
-                             directory=True, temp=".exerepair\\tmp", directory_ok=True,
-                             game_path="Q:\\games\\任意程序.exe", filename_truncated=False,
-                             dpi=False, user32_loaded=True, dpi_export=True, dpi_result=1):
+                             directory=True,
+                             dpi=False, user32_loaded=True, dpi_export=True, dpi_result=1,
+                             use_defaults=False):
     import unicorn
     from unicorn import x86_const as r
 
@@ -26,8 +26,8 @@ def _verify_directory_compat(flags, relocated=False, wrong_slot=False, native_st
     for address, size in ((0, 0x1000), (code_base - 0x2000, 0x4000), (stack, 0x8000),
                           (peb, 0x4000), (kb, 0x5000), (nt, 0x5000), (user32, 0x5000)):
         uc.mem_map(address, size)
-    code = build_directory_compat(0x3000, 0x1000,
-                                  options=WindowsRuntimeCompat(directory, temp, dpi_aware=dpi))
+    options = None if use_defaults else WindowsRuntimeCompat(directory_query=directory, dpi_aware=dpi)
+    code = build_directory_compat(0x3000, 0x1000, options=options)
     uc.mem_write(code_base, code.data)
 
     def u32(address, value):
@@ -82,14 +82,6 @@ def _verify_directory_compat(flags, relocated=False, wrong_slot=False, native_st
     calls = []
     exports = {address: name for name, address in {**apis, **nt_apis, **user32_apis}.items()}
 
-    def text(address):
-        chars = bytearray()
-        while True:
-            value = bytes(uc.mem_read(address + len(chars), 2))
-            if value == b"\0\0":
-                return chars.decode("utf-16le")
-            chars.extend(value)
-
     def native(_uc, address, _size, _data):
         if address not in exports:
             return
@@ -109,14 +101,8 @@ def _verify_directory_compat(flags, relocated=False, wrong_slot=False, native_st
             uc.reg_write(r.UC_X86_REG_EDX, 0xBAD002)
         elif name == "VirtualProtect":
             u32(args[3], 2)
-        elif name == "GetModuleFileNameW":
-            uc.mem_write(args[1], (game_path + "\0").encode("utf-16le"))
-            result = args[2] if filename_truncated else len(game_path.encode("utf-16le")) // 2
-        elif name == "GetFileAttributesW":
-            result = 0x10 if directory_ok else 0xFFFFFFFF
-        elif name == "SetEnvironmentVariableW":
-            assert text(args[0]) in ("TEMP", "TMP")
-            assert text(args[1]) == game_path.rsplit("\\", 1)[0] + "\\" + temp.replace("/", "\\")
+        elif name in ("GetModuleFileNameW", "CreateDirectoryW", "GetFileAttributesW", "SetEnvironmentVariableW"):
+            pytest.fail(f"Unexpected file-system or environment mutation: {name}")
         elif name.startswith("NtQuery"):
             result = native_status if name.endswith("Ex") else 0x80000006
         uc.reg_write(r.UC_X86_REG_EAX, result)
@@ -139,8 +125,8 @@ def _verify_directory_compat(flags, relocated=False, wrong_slot=False, native_st
     slot = struct.unpack("<I", bytes(uc.mem_read(kb + 0x1780, 4)))[0]
     assert slot == (original_slot if wrong_slot or not directory else code_base + code.adapter_offset)
     assert sum(name == "VirtualProtect" for name, _ in calls) == (0 if wrong_slot or not directory else 2)
-    expected_temp = temp is not None and directory_ok and not filename_truncated
-    assert sum(name == "SetEnvironmentVariableW" for name, _ in calls) == (2 if expected_temp else 0)
+    assert not any(name in ("GetModuleFileNameW", "CreateDirectoryW", "GetFileAttributesW",
+                            "SetEnvironmentVariableW") for name, _ in calls)
     assert sum(name == "SetProcessDPIAware" for name, _ in calls) == int(dpi and user32_loaded and dpi_export)
     if dpi and user32_loaded and dpi_export:
         assert calls[0] == ("SetProcessDPIAware", ())
@@ -183,12 +169,9 @@ def test_startup_and_directory_bridge_preserve_windows_abi(flags, relocated, wro
 
 @pytest.mark.parametrize("values", [
     {"native_status": 0}, {"native_status": 0x80000006}, {"native_status": 0xC0000022},
-    {"temp": None}, {"directory": False, "temp": "缓存/运行/临时"},
-    {"temp": "缓存/运行/临时", "game_path": "Q:\\安装目录\\含空格 😀\\Another.exe"},
-    {"temp": "cache/tmp", "game_path": "Q:\\" + "a" * 260 + "\\Another.exe"},
-    {"directory_ok": False}, {"filename_truncated": True},
+    {"use_defaults": True},
 ])
-def test_windows_compat_preserves_native_results_and_independent_temp_policy(values):
+def test_windows_compat_preserves_native_results_without_file_or_environment_changes(values):
     if any(importlib.util.find_spec(name) is None for name in ("unicorn", "keystone")):
         pytest.skip("optional native code verification dependencies not installed")
     result = subprocess.run([sys.executable, "-B", "-c", (
@@ -201,8 +184,7 @@ def test_windows_compat_preserves_native_results_and_independent_temp_policy(val
 
 @pytest.mark.parametrize("values", [
     {"dpi": True}, {"dpi": True, "relocated": True},
-    {"dpi": True, "directory": False, "temp": None},
-    {"dpi": True, "directory": False, "temp": "cache/tmp"},
+    {"dpi": True, "directory": False},
     {"dpi": True, "user32_loaded": False}, {"dpi": True, "dpi_export": False},
     {"dpi": True, "dpi_result": 0},
 ])
@@ -221,10 +203,3 @@ def test_dpi_startup_preserves_abi_and_other_compatibility_options(values):
 def test_dpi_policy_requires_boolean(value):
     with pytest.raises(RecoveryError, match="布尔值"):
         build_directory_compat(0x3000, 0x1000, options=WindowsRuntimeCompat(dpi_aware=value))
-
-
-@pytest.mark.parametrize("path", ["", ".", "../tmp", "cache/../tmp", "C:\\tmp", "\\tmp",
-                                  "cache/NUL", "cache/bad.", "cache/bad ", "cache/x:y", "cache/x\0y"])
-def test_temp_policy_rejects_absolute_escaping_and_invalid_paths(path):
-    with pytest.raises(RecoveryError):
-        build_directory_compat(0x3000, 0x1000, options=WindowsRuntimeCompat(temp_subdirectory=path))

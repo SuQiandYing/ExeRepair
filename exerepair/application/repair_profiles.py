@@ -145,11 +145,12 @@ def load_repair_profile(path: str | Path) -> RepairProfile:
         raise RecoveryError(f"{_LABEL} explicit 模式需要明确引擎补丁")
     windows = None
     if data.get("windows_compat") is not None:
-        value = fields(data["windows_compat"], set(), {"directory_query", "temp_subdirectory", "dpi_aware"},
+        value = fields(data["windows_compat"], set(), {"directory_query", "dpi_aware"},
                        f"{_LABEL}.windows_compat")
-        windows = WindowsRuntimeCompat(_boolean("directory_query", value.get("directory_query", False)),
-                                       value.get("temp_subdirectory"),
-                                       _boolean("dpi_aware", value.get("dpi_aware", False)))
+        windows = WindowsRuntimeCompat(
+            directory_query=_boolean("directory_query", value.get("directory_query", False)),
+            dpi_aware=_boolean("dpi_aware", value.get("dpi_aware", False)),
+        )
         validate_windows_compat(windows)
     target_type = data.get("native_call_target_type")
     metadata_rva = data.get("static_metadata_rva")

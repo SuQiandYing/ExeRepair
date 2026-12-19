@@ -125,8 +125,8 @@ RC4 载荷调用和静态元数据地址，不需要按游戏名或输入摘要�
 明文 SHA-256 在恢复后计算，后续从缓存读取时重新验证。
 这条流程不启动目标程序，也不等待 plugin.dll!executeAPI；首次搜索可能需要数分钟。
 
-支持的调用族同时启用 Windows 目录查询兼容、EXE 旁的 .exerepair/tmp 临时目录
-和启动前的 DPI 设置。游戏资源从修复 EXE 所在目录加载。源码启动可使用：
+支持的调用族同时启用 Windows 目录查询兼容和启动前的 DPI 设置。
+游戏资源从修复 EXE 所在目录加载。源码启动可使用：
 
 ```powershell
 python main.py ..\SiglusEngine.exe -o ..\SiglusEngine_fixed.exe

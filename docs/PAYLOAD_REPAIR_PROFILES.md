@@ -134,12 +134,6 @@ ABI 必须来自当前调用点的证据，配置验证不能证明寄存器的�
 两位时，才转换为 `NtQueryDirectoryFile`。原生成功、其他错误、扩展标志保持原结果。
 所需模块、导出或导入槽不匹配时跳过安装。
 
-`windows_compat.temp_subdirectory` 默认为 `null`，可单独配置而不启用查询回退。
-启用时按 EXE 的实际 Unicode 路径创建相对目录的每一级，确认目录存在后设置当前进程的
-`TEMP` 与 `TMP`。路径可包含空格、多级目录和 Unicode；拒绝盘符、根路径、`..`、
-保留设备名及无效路径段。使用 1024 个 UTF-16 单元的缓冲区，路径截断或容量不足时
-保留原环境变量。相对路径约束不对目录联接点或符号链接作物理隔离保证。
-
 `windows_compat.dpi_aware` 默认为 `false`，可单独启用。在原始入口前，从已加载的
 `user32.dll` 解析并调用 `SetProcessDPIAware`，让窗口与 GDI 桌面截图使用相同的物理像素
 坐标。这可修正旧引擎在高 DPI 缩放下把桌面、标题栏或错位画面截入转场的问题。
@@ -148,7 +142,7 @@ ABI 必须来自当前调用点的证据，配置验证不能证明寄存器的�
 
 启动代码保持现场并转回原始自解码入口。它不修改系统 DLL、注册表或全局环境变量。
 这些选项只解决相应运行兼容问题，不补齐资源或缺失的 DLL。
-旧 `windows_directory_compat=True` 仍映射为查询回退及 `.exerepair\tmp` 临时目录；
+旧 `windows_directory_compat=True` 仅启用查询回退；
 新配置使用 `WindowsRuntimeCompat` 将各项独立设置。
 
 ## 字段模板与 API
@@ -200,7 +194,6 @@ ABI 必须来自当前调用点的证据，配置验证不能证明寄存器的�
   },
   "windows_compat": {
     "directory_query": true,
-    "temp_subdirectory": ".exerepair/tmp",
     "dpi_aware": true
   }
 }

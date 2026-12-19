@@ -153,7 +153,7 @@ def discover_payload_static(data: bytes) -> RepairProfile:
             ksa_operand=ksa_operand, prga_operand=prga_operand,
             native_call_target_type=0x90, allow_dynamic_base=True,
             static_metadata_rva=metadata,
-            windows_compat=WindowsRuntimeCompat(True, r".exerepair\tmp", True),
+            windows_compat=WindowsRuntimeCompat(directory_query=True, dpi_aware=True),
         )
     except (EnigmaFormatError, struct.error) as error:
         raise RecoveryError(f"无法建立静态载荷修复配置：{error}") from error

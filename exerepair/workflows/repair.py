@@ -89,7 +89,7 @@ def windows_runtime_compat(profile: RepairProfile) -> WindowsRuntimeCompat | Non
             raise RecoveryError("旧 Windows 目录选项与 windows_compat 冲突")
         return profile.windows_compat
     if profile.windows_directory_compat:
-        return WindowsRuntimeCompat(directory_query=True, temp_subdirectory=".exerepair\\tmp")
+        return WindowsRuntimeCompat(directory_query=True)
     return None
 
 
@@ -362,8 +362,7 @@ def build_repair(
     compat_offset = None
     compat = None
     windows = windows_runtime_compat(profile)
-    if windows is not None and (windows.directory_query or windows.temp_subdirectory is not None
-                                or windows.dpi_aware):
+    if windows is not None and (windows.directory_query or windows.dpi_aware):
         from .directory_compat import build_directory_compat
         compat_offset = align(len(section), 16)
         compat = build_directory_compat(new_rva + compat_offset, pe.entry_rva, options=windows)
@@ -476,8 +475,6 @@ def build_repair(
                                 and windows.dpi_aware else None,
         "compat_entry_rva": hex(new_rva + compat_offset) if compat_offset is not None else None,
         "compat_adapter_offset": compat.adapter_offset if compat is not None else None,
-        "runtime_temp_scope": f"exe-directory/{windows.temp_subdirectory}" if compat is not None
-                              and windows.temp_subdirectory is not None else None,
         "directory_query_policy": "native-first-invalid-device-fallback" if compat is not None
                                   and windows.directory_query else None,
         "compat_bootstrap_bytes_verified": compat is not None,
