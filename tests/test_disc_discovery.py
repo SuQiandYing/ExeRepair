@@ -21,11 +21,13 @@ from exerepair.ui.view import MainWindow
 from exerepair.workflows.disc_discovery import (
     bind_disc_evidence,
     bind_main_disc_evidence,
+    bind_startup_registry_evidence,
     discover_disc_candidate,
 )
 from exerepair.workflows.disc_repair import build_disc_repair
 from exerepair.workflows.repair import sha256
 from tests.test_disc_repair import fixture as disc_fixture
+from tests.test_locale_compat import assert_manifest
 
 
 RETURN_GUARD = bytes.fromhex("8b45e88b4df464890d000000008be55dc3")
@@ -160,6 +162,37 @@ def test_main_evidence_binds_equal_length_branch_to_same_target():
     assert after[0] == 0xE9 and after[-1] == 0x90
     assert rva + 5 + struct.unpack_from("<i", after, 1)[0] == 0x10D0
     assert build_disc_repair(original, result).report["patch_replay_verified"]
+
+
+def test_adjacent_legacy_text_identifies_japanese_code_page(tmp_path):
+    value = '#REGNAME = "frill\\と～めいヘブン！"'
+    (tmp_path / "reg.ini").write_bytes(value.encode("cp932"))
+    assert runtime._detect_legacy_ansi_locale(tmp_path) == "ja-JP"
+
+
+def test_adjacent_non_japanese_text_does_not_force_code_page(tmp_path):
+    (tmp_path / "reg.ini").write_text("#REGNAME = \"sample\"", encoding="ascii")
+    assert runtime._detect_legacy_ansi_locale(tmp_path) is None
+
+
+def test_startup_registry_profile_carries_detected_code_page():
+    original = outer_image()
+    main, base, message_return = main_register_image()
+    image = bytearray(main)
+    for call_rva, slot in ((0x1300, 0x11F4), (0x1320, 0x11F8)):
+        image[call_rva:call_rva + 6] = b"\xff\x15" + struct.pack("<I", base + slot)
+    evidence = [
+        {"api": "open", "wide": True, "return_rva": 0x1306},
+        {"api": "query", "wide": True, "return_rva": 0x1326, "value": "exe_dir"},
+    ]
+
+    result = bind_startup_registry_evidence(
+        discover_disc_candidate(original), original, bytes(image), base,
+        message_return, evidence, active_code_page="ja-JP",
+    )
+
+    assert result.startup_registry is not None
+    assert result.active_code_page == "ja-JP"
 
 
 def test_main_evidence_supports_observed_register_call_and_short_retry():
@@ -326,6 +359,7 @@ def test_controller_drop_candidate_runs_verified_repair(tmp_path, monkeypatch):
         return replace(
             bind_disc_evidence(profile, data, module, base, caller),
             runtime_note="Synthetic runtime warning.",
+            active_code_page="ja-JP",
         )
 
     monkeypatch.setattr(recovery, "discover_disc_runtime", discover)
@@ -341,6 +375,7 @@ def test_controller_drop_candidate_runs_verified_repair(tmp_path, monkeypatch):
     assert "Synthetic runtime warning." in state.status_detail
     assert state.tone.value == "info"
     assert source.read_bytes() == original
+    assert_manifest(Path(output).read_bytes(), "ja-JP")
 
 
 def test_drop_accepts_a_quoted_path_with_spaces_and_ignores_busy_window():

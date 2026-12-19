@@ -16,7 +16,8 @@ python -m exerepair TARGET.exe -o .\output\OUTPUT.exe
 CLI、桌面“修复副本”和 `RepairService.repair()` 使用同一流程。
 只读检查不启动目标程序；精确配置的构建不需启动目标。
 通用候选的修复需要 Windows 和 Frida，运行临时副本定位模块检查及受支持的
-主映像消息/重试分支。该流程不使用 GPU、aPLib 或 `--recovery-manifest`。
+主映像消息/重试分支，也可绑定受支持的安装注册表调用与语言检查链。
+该流程不使用 GPU、aPLib 或 `--recovery-manifest`。
 
 ## 通用候选与临时运行
 
@@ -36,11 +37,34 @@ CLI、桌面“修复副本”和 `RepairService.repair()` 使用同一流程。
 临时进程异常退出会报告退出码并停止发布；未观察到主映像消息时仅标注运行
 未验证，不应当作完整修复成功。工具不会自动搜寻、替换或改写版本不匹配的资源。
 
-模块证据须满足唯一调用关系、返回尾声和成功字段；主映像补丁仅在实际观察到
-光盘提示且同一检查的条件跳转、消息调用和重试路径唯一匹配时生成。
+模块证据须满足唯一调用关系、返回尾声和成功字段；主映像补丁须关联实际观察到的
+消息调用，并唯一匹配受支持的条件跳转和重试路径或语言检查链。
 支持当前实现中有界的短/长跳转和间接调用形式，不代表能处理所有 EXE 或所有弹窗。
 输出副本默认位于源目录或所选资源目录，仍需要对应版本的资源和正确工作目录；必要时应使用
 软件原本的启动方式。生成报告的 `runtime_launch_verified` 仍为 `false`。
+
+### 消息框、安装信息和编码
+
+探测脚本同时监听 `MessageBoxA` 与 `MessageBoxW`，并处理注入前已加载和后续加载的
+`user32.dll`。安装证据钩子同样覆盖已加载和后续加载的 `advapi32.dll`、`kernelbase.dll`，
+按导出地址去重，避免同一入口重复安装钩子。
+
+对于受支持的打包主映像，探测会记录安装信息的 `RegOpenKeyExA/W` 和
+`RegQueryValueExA/W` 调用。绑定结果要求打开键和查询目录的证据完整，且使用同一种
+A/W 调用约定；同时验证调用点、主映像布局与语言检查链。
+语言检查支持新版的 `call -> test al -> jne` 串联形式，根据当前映像的指令和目标关系定位，
+不把某个样本的三个 RVA 固定套用到其他程序。无法唯一识别时停止该分支。
+
+生成副本仅在已记录的安装查询处提供 `exe_dir`、`dat_dir` 和可选的 `dat_setup=full`，
+目录来自运行时 EXE 所在目录。该机制不写宿主注册表，也不依赖工作目录；
+在首次安装调用中同步核对语言补丁的原字节后处理，无需后台轮询。
+报告策略为 `guarded-startup-registry`，`helper_layout` 记录 A/W、目录来源、
+语言补丁点及是否启用进程代码页。
+
+普通修复还会从所选资源目录查找有限的 CP932 日文文本证据；命中时将 `ja-JP`
+随同一修复配置写入 manifest，避免安装信息已处理而 ANSI 解码仍使用其他代码页。
+这一步与拖入入口共用，无需追加手工处理；命名代码页需要 Windows 11。
+检测条件、独立模式及系统限制见[进程代码页兼容](PROCESS_CODE_PAGE_COMPAT.md)。
 
 ## 外部配置
 
@@ -98,11 +122,14 @@ python -m exerepair --gui --disc-profile .\local-profile.json
 | --- | --- |
 | `domain.recovery.DiscCheckProfile` | 输入身份、PE 约束、调用方及模块保护条件 |
 | `domain.recovery.PortableSetupProfile` | 可选的安装目录调用点、字符串 ABI 参数和原字节 |
+| `domain.recovery.StartupRegistryProfile` | 主映像安装注册表 A/W 调用、目录值及安装类型证据 |
 | `workflows.profiles` | 保存精确输入对应的参数，不保存运行日志 |
 | `application.disc_profiles` | 加载显式提供的外部配置并验证字段形式，不全局注册 |
 | `workflows.disc_discovery` | 只读发现候选并验证模块、主映像的有限结构证据 |
 | `adapters.disc_discovery` | 复制受限资源、运行临时进程并采集证据 |
 | `workflows.portable_setup` | 校验参数，纯函数生成调用替换、保护条件和字符串 stub |
+| `workflows.startup_registry` | 生成基于已观察调用的进程内安装信息处理及同步语言补丁 |
+| `formats.pe_manifest` | 保留其他资源，合并进程 manifest 的代码页设置 |
 | `workflows.disc_repair` | 合并运行时计划，生成代码/状态节及可重放补丁 |
 | `application.recovery.RepairService` | 检查发布冲突，写入并重读事务产物 |
 
@@ -123,6 +150,9 @@ python -m exerepair --gui --disc-profile .\local-profile.json
 | --- | --- | --- |
 | `.repair` | 引导入口、受保护的单次回调和可选目录 stub | 只读可执行 |
 | `.rstate` | API 地址、临时页权限和完成状态 | 可读写 |
+
+启用进程代码页的集成修复还将新资源目录与 manifest 追加在 `.rstate` 中，
+不额外添加 `.compat` 节；已有资源有效数据继续保留在原 RVA。
 
 生成副本运行时解析当前进程的系统 API，不硬编码系统 DLL 地址。
 回调核对调用来源、模块身份、返回尾声和成功字段后才修改指定代码，

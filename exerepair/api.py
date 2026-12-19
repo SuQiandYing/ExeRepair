@@ -40,8 +40,10 @@ from .domain.recovery import (
     WindowsRuntimeCompat,
 )
 from .workflows.profiles import NATIVE_CALL_X86_V2
+from .workflows.locale_compat import build_code_page_compatibility
 
 __all__ = [
+    "build_code_page_compatibility",
     "EnigmaFormatError",
     "ErrorCode",
     "ExtractionOptions",

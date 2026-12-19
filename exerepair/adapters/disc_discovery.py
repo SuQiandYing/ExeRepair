@@ -10,7 +10,9 @@ from threading import Event
 from time import monotonic
 
 from ..domain.recovery import DiscCheckProfile, RecoveryError
-from ..workflows.disc_discovery import bind_disc_evidence, bind_main_disc_evidence
+from ..workflows.disc_discovery import (
+    bind_disc_evidence, bind_main_disc_evidence, bind_startup_registry_evidence,
+)
 from ..workflows.repair import sha256
 from .probe_process import wait_for_probe_exit as _wait_for_probe_exit
 
@@ -22,6 +24,35 @@ _RESOURCE_EXTENSIONS = {
 _MAX_RESOURCE = 8 * 1024 * 1024
 _MAX_RESOURCES = 64 * 1024 * 1024
 _MAX_RESOURCE_COUNT = 128
+_LEGACY_TEXT_EXTENSIONS = {".cfg", ".ini", ".txt"}
+
+
+def _has_japanese_kana(value: str) -> bool:
+    return any("\u3040" <= char <= "\u30ff" for char in value)
+
+
+def _detect_legacy_ansi_locale(resource_dir: Path) -> str | None:
+    """Infer a legacy Japanese code page from adjacent text evidence.
+
+    Compare CP932 and CP936 interpretations without depending on the host ACP.
+    Evidence requires kana in the CP932 text and none in the different CP936
+    text. Both decodings must succeed; this is not a general encoding detector.
+    """
+    for item in sorted(resource_dir.iterdir(), key=lambda path: path.name.casefold()):
+        if item.suffix.casefold() not in _LEGACY_TEXT_EXTENSIONS:
+            continue
+        try:
+            info = item.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_RESOURCE:
+                continue
+            data = item.read_bytes()
+            cp932 = data.decode("cp932")
+            cp936 = data.decode("cp936")
+        except (OSError, UnicodeError):
+            continue
+        if cp932 != cp936 and _has_japanese_kana(cp932) and not _has_japanese_kana(cp936):
+            return "ja-JP"
+    return None
 
 
 def _stage_resources(resource_dir: Path, directory: Path) -> int:
@@ -148,6 +179,7 @@ def discover_disc_runtime(
     except OSError as error:
         raise RecoveryError("运行时检查脚本不可用") from error
     report = progress or (lambda _message: None)
+    active_code_page = _detect_legacy_ansi_locale(resource_dir or source.parent)
     finished = Event()
     module_evidence: dict = {}
     main_evidence: dict = {}
@@ -168,7 +200,7 @@ def discover_disc_runtime(
 
             def detached(reason, *_args):
                 detached_reasons.append(reason)
-                if not module_evidence:
+                if not module_evidence and not main_evidence:
                     failures.append(f"临时进程已结束：{reason}")
                 finished.set()
 
@@ -220,8 +252,8 @@ def discover_disc_runtime(
                 if monotonic() >= deadline:
                     break
                 _dismiss_cancel_dialogs(pid)
-            if not finished.is_set() and not module_evidence:
-                raise RecoveryError("运行时未观察到受支持的驱动器检查")
+            if not finished.is_set() and not module_evidence and not main_evidence:
+                raise RecoveryError("运行时未观察到受支持的驱动器或安装注册表检查")
             if failures:
                 raise RecoveryError(failures[0])
             if detached_reasons and detached_reasons[0] == "process-terminated":
@@ -252,13 +284,23 @@ def discover_disc_runtime(
                 if process_handle is not None:
                     _close_probe_handle(process_handle)
     try:
-        bound = module_evidence["profile"]
+        bound = module_evidence.get("profile")
         if main_evidence:
             main_base = int(main_evidence["base"], 0)
             message_return = int(main_evidence["return_rva"])
             main_image = main_evidence["image"]
     except (KeyError, TypeError, ValueError) as error:
         raise RecoveryError("运行时检查证据格式无效") from error
+    if bound is None:
+        if not main_evidence:
+            raise RecoveryError("运行时缺少可绑定的检查证据")
+        bound = bind_startup_registry_evidence(
+            pending, original, main_image, main_base, message_return,
+            main_evidence.get("installation", []),
+            active_code_page=active_code_page,
+        )
+        report(bound.runtime_note)
+        return bound
     if main_evidence:
         bound = bind_main_disc_evidence(
             bound, original, main_image, main_base, message_return,
@@ -267,6 +309,13 @@ def discover_disc_runtime(
         bound = replace(
             bound,
             runtime_note="未观察到可验证的主映像消息调用；生成结果尚未验证完整启动。",
+        )
+    if active_code_page is not None and bound.active_code_page is None:
+        note = f"已从相邻 CP932 日文文本识别 {active_code_page} 进程代码页。"
+        bound = replace(
+            bound,
+            active_code_page=active_code_page,
+            runtime_note=f"{bound.runtime_note} {note}".strip(),
         )
     report(bound.runtime_note)
     return bound

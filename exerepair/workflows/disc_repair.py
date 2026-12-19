@@ -11,8 +11,10 @@ import struct
 
 from ..domain.recovery import DiscCheckProfile, RecoveryError
 from ..formats.enigma import PEImage
+from ..formats.pe_manifest import active_code_page_minimum_os, active_code_page_resources
 from .portable_setup import STUB_OFFSET, build_portable_setup, validate_directory_object
 from .repair import BuiltRepair, align, apply_binary_patch, sha256
+from .startup_registry import startup_registry_helper, validate_startup_registry
 
 
 class _X86:
@@ -54,6 +56,9 @@ class _X86:
 def validate_disc_profile(profile: DiscCheckProfile) -> None:
     if profile.requires_runtime_discovery:
         raise RecoveryError("候选配置尚未完成运行时验证")
+    if profile.startup_registry is not None:
+        validate_startup_registry(profile)
+        return
     if profile.static_patch_sites:
         if (
             profile.region_patch_sites
@@ -135,6 +140,8 @@ def disc_helper(
 ) -> tuple[bytes, bytes, dict]:
     """Return RX code, RW state and layout; no addresses belong to this host."""
     validate_disc_profile(profile)
+    if profile.startup_registry is not None:
+        return startup_registry_helper(profile,code_va,state_va,original_entry_va)
     if any(not 0 <= value <= 0xFFFFEFFF for value in
            (code_va, state_va, original_entry_va)):
         raise RecoveryError("光盘检查 helper 地址超出 32 位范围")
@@ -990,6 +997,14 @@ def build_disc_repair(original: bytes, profile: DiscCheckProfile) -> BuiltRepair
             profile, pe.image_base+helper_rva, pe.image_base+state_rva,
             pe.image_base+pe.entry_rva,
         )
+        resources = None
+        if profile.active_code_page is not None:
+            resource_offset = align(len(state), 4)
+            resource_rva = state_rva + resource_offset
+            resources = active_code_page_resources(original, resource_rva, profile.active_code_page)
+            state += bytes(resource_offset-len(state)) + resources
+            layout["active_code_page"] = profile.active_code_page
+            layout["active_code_page_minimum_os"] = active_code_page_minimum_os(profile.active_code_page)
         if len(helper) > 0x1000:
             raise RecoveryError("光盘检查 helper 超出已分配范围")
         raw_start = align(len(original), pe.file_alignment)
@@ -1009,6 +1024,8 @@ def build_disc_repair(original: bytes, profile: DiscCheckProfile) -> BuiltRepair
         for offset, increment in ((4,helper_raw),(8,state_raw)):
             value = struct.unpack_from("<I",original,optional+offset)[0]+increment
             struct.pack_into("<I",modified,optional+offset,value)
+        if resources is not None:
+            struct.pack_into("<II", modified, optional+96+2*8, resource_rva, len(resources))
         appended = (bytes(raw_start-len(original))+helper+bytes(helper_raw-len(helper))+
                     state+bytes(state_raw-len(state)))
         modified.extend(appended)
@@ -1043,6 +1060,9 @@ def build_disc_repair(original: bytes, profile: DiscCheckProfile) -> BuiltRepair
     if apply_binary_patch(original,patch) != bytes(modified):
         raise RecoveryError("光盘检查补丁重放失败")
     registry_note = ""
+    startup = profile.startup_registry is not None
+    if startup:
+        registry_note = "; process-local installation values from executable directory (no host registry writes)"
     if profile.registry_open_slot_rva is not None:
         registry_note = (
             f"; process-local registry shim slots "
@@ -1072,12 +1092,14 @@ def build_disc_repair(original: bytes, profile: DiscCheckProfile) -> BuiltRepair
             "no installation registry access"
         )
     return BuiltRepair(bytes(modified),patch,{
-        "profile":profile.name,"strategy":"guarded-disc-check",
+        "profile":profile.name,"strategy":"guarded-startup-registry" if startup else "guarded-disc-check",
         "baseline_sha256":profile.baseline_sha256,"modified_sha256":sha256(modified),
         "changed_symbol":(
+            ("installation registry and language checks" if startup else
             f"disc module RVA {profile.return_rva:#x} "
             f"scalar return -> 1; RVA {profile.success_flag_rva:#x} success flag -> 1"
-            f"{registry_note}{setup_note}{runtime_note}"
+            )
+            + f"{registry_note}{setup_note}{runtime_note}"
         ),
         "caller_return_rva":hex(profile.caller_return_rva),
         "caller_guard":profile.caller_guard.hex(),"return_rva":hex(profile.return_rva),
@@ -1091,5 +1113,8 @@ def build_disc_repair(original: bytes, profile: DiscCheckProfile) -> BuiltRepair
         "dynamic_base_flag":dynamic_base,
         "preferred_base_required":dynamic_base,
         "relocations_present":bool(reloc_dir_rva or reloc_dir_size),
-        "runtime_api_entry_required":"kernel32 GetDriveTypeA: FF 25 <absolute dispatch slot>",
+        "runtime_api_entry_required":(
+            "advapi32 registry APIs: FF 25 dispatch, optionally preceded by x86 hotpatch prologue"
+            if startup else "kernel32 GetDriveTypeA: FF 25 <absolute dispatch slot>"
+        ),
     })

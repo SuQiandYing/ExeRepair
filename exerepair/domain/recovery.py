@@ -127,6 +127,17 @@ class PortableSetupProfile:
 
 
 @dataclass(frozen=True, slots=True)
+class StartupRegistryProfile:
+    """Observed installation calls in a packed main image (not a disc module)."""
+    wide: bool
+    image_size: int
+    open_calls: tuple[tuple[int, bytes], ...]
+    query_calls: tuple[tuple[int, bytes], ...]
+    directory_values: tuple[str, ...]
+    setup_values: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class DiscCheckProfile:
     """Exact-build late-loaded disc-check sites, independent of file names."""
     name: str
@@ -157,6 +168,10 @@ class DiscCheckProfile:
     registry_value_names: tuple[bytes, ...] = ()
     registry_ready_rva: int | None = None
     registry_ready_bytes: bytes = b""
+    startup_registry: StartupRegistryProfile | None = None
+    # Opt-in Windows application-manifest locale for legacy ANSI decoding.
+    # Leave unset unless runtime/file evidence establishes the required locale.
+    active_code_page: str | None = None
     allow_dynamic_base_without_relocations: bool = False
     portable_setup: PortableSetupProfile | None = None
     # Static process-independent patches for checks that execute in the main

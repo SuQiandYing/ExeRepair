@@ -24,6 +24,8 @@ def _path_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("-i", "--inspect", action="store_true", help="仅显示信息，不写出副本")
     parser.add_argument("-o", "--output", type=Path, help="输出路径")
     parser.add_argument("--gui", action="store_true", help="打开图形界面")
+    parser.add_argument("--active-code-page", metavar="LOCALE",
+                        help="仅生成进程代码页兼容副本，如 ja-JP；UTF-8 以外的设置需要 Windows 11")
     parser.add_argument("--enigma", action="store_true", help="使用静态 Enigma 配置/节/EVB 恢复流程")
     parser.add_argument("--enigma-metadata-rva", type=lambda value: int(value, 0), help="手动指定 Enigma 元数据 RVA；省略时静态分析入口")
     parser.add_argument("--enigma-salt", type=lambda value: int(value, 0), help="已知 Enigma 32 位 section salt")
@@ -243,6 +245,34 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_intermixed_args(argv)
     if args.disc_profile is not None and args.repair_profile is not None:
         parser.error("--disc-profile 与 --repair-profile 不能同时使用")
+    if args.active_code_page is not None:
+        if args.executable is None:
+            parser.error("--active-code-page 必须提供目标 EXE")
+        if (args.enigma or args.mode is not None or args.gui or args.run or args.inspect
+                or args.disc_profile is not None or args.repair_profile is not None
+                or args.recovery_manifest is not None or args.work_dir is not None
+                or args.aplib_dll is not None or args.rva is not None or args.wait
+                or args.timeout is not None or args.launch_args
+                or args.enigma_metadata_rva is not None or args.enigma_salt is not None
+                or args.enigma_layout is not None or args.enigma_loader is not None
+                or args.enigma_backend is not None or args.backend != "auto"
+                or args.search_start != 0 or args.search_count != 1 << 32):
+            parser.error("--active-code-page 是独立兼容模式，只能与 --output、--force 一起使用")
+        try:
+            result = RepairService().code_page_compatibility(
+                args.executable, args.output, locale=args.active_code_page,
+                overwrite=args.force, progress=lambda message: print(message, flush=True),
+            )
+        except (OSError, ValueError) as failure:
+            print(f"exerepair: {failure}", file=sys.stderr)
+            return 2
+        print(f"输出: {result.output_path}")
+        print(f"进程代码页: {args.active_code_page}")
+        print(f"输出 SHA256: {result.output_sha256}")
+        print(f"补丁: {result.diff_path}")
+        print(f"校验: {result.verification_path}")
+        print(f"回滚: {result.rollback_path}")
+        return 0
     if args.enigma or args.mode is not None:
         if args.disc_profile is not None:
             parser.error("--disc-profile 不能与 --enigma 一起使用")

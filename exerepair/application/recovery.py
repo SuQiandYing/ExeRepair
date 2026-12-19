@@ -22,7 +22,7 @@ from ..adapters.native_discovery import discover_native_runtime
 from ..workflows.native_repair import build_native_repair
 from ..workflows.disc_repair import build_disc_repair
 from ..workflows.profiles import identify_profile
-from ..workflows.repair import build_repair, sha256, validate_payloads
+from ..workflows.repair import BuiltRepair, build_repair, sha256, validate_payloads
 
 Progress = Callable[[str], None]
 
@@ -330,6 +330,40 @@ class RepairService:
                 profile = replace(profile, payloads=tuple(item.spec for item in payloads))
             report_progress("重建运行时复制节，修改 VM 调用并验证引擎往返")
             built = build_repair(original, profile, payloads, compressor)
+        return self._publish_repair(
+            source, destination, original, built, overwrite=overwrite,
+            report_progress=report_progress, payload_count=len(payloads),
+            manifest_path=manifest_path, external_profile=external_profile,
+            external_label=external_label,
+            runtime_note=profile.runtime_note if isinstance(profile, DiscCheckProfile) else "",
+        )
+
+    def code_page_compatibility(
+        self, target: str | Path, output: str | Path | None = None, *,
+        locale: str, overwrite: bool = False, progress: Progress | None = None,
+    ) -> RepairResult:
+        """Create a manifest-only copy without identifying or running an engine."""
+        from ..workflows.locale_compat import build_code_page_compatibility
+
+        source = Path(target).expanduser().resolve(strict=True)
+        destination = (Path(output).expanduser().resolve() if output is not None else
+                       source.with_name(f"{source.stem}_compatible{source.suffix}"))
+        if _aliases(destination, source):
+            raise RecoveryError("输出必须是副本，不能覆盖原始样本或其硬链接")
+        original = source.read_bytes()
+        built = build_code_page_compatibility(original, locale)
+        return self._publish_repair(
+            source, destination, original, built, overwrite=overwrite,
+            report_progress=progress or (lambda _: None),
+        )
+
+    def _publish_repair(
+        self, source: Path, destination: Path, original: bytes, built: BuiltRepair, *,
+        overwrite: bool, report_progress: Progress, payload_count: int = 0,
+        manifest_path: Path | None = None, external_profile: Path | None = None,
+        external_label: str = "外部配置", runtime_note: str = "",
+    ) -> RepairResult:
+        baseline_sha256 = sha256(original)
         paths = {
             "baseline": destination.with_name(destination.name + ".baseline.exe"),
             "diff": destination.with_name(destination.name + ".DIFF.json"),
@@ -341,12 +375,12 @@ class RepairService:
                             original_unchanged=True)
         if external_profile is not None:
             verification["external_profile"] = str(external_profile)
-        if isinstance(profile, DiscCheckProfile) and profile.runtime_note:
-            verification["runtime_note"] = profile.runtime_note
+        if runtime_note:
+            verification["runtime_note"] = runtime_note
         files = {
             paths["baseline"]: original, paths["diff"]: _json_bytes(built.patch),
             paths["verification"]: _json_bytes(verification),
-            paths["rollback"]: rollback_script(paths["baseline"].name, profile.baseline_sha256),
+            paths["rollback"]: rollback_script(paths["baseline"].name, baseline_sha256),
             destination: built.data,
         }
         for path, content in files.items():
@@ -361,7 +395,7 @@ class RepairService:
                     raise RecoveryError(f"产物路径不是文件：{path}")
                 if path.read_bytes() != content and not overwrite:
                     raise RecoveryError(f"产物已存在且内容不同；需 --force：{path}")
-        if sha256(source.read_bytes()) != profile.baseline_sha256:
+        if sha256(source.read_bytes()) != baseline_sha256:
             raise RecoveryError("处理过程中原始样本发生变化；未发布")
         for path, content in files.items():
             if not path.exists() or path.read_bytes() != content:
@@ -369,9 +403,9 @@ class RepairService:
             if path.read_bytes() != content:
                 raise RecoveryError(f"产物重读失败：{path}")
         paths["rollback"].chmod(paths["rollback"].stat().st_mode | 0o111)
-        if sha256(source.read_bytes()) != profile.baseline_sha256:
+        if sha256(source.read_bytes()) != baseline_sha256:
             raise RecoveryError("写出后原始样本身份异常")
         report_progress(f"完成：{destination}；文件校验和补丁重放通过，尚未验证最终产物运行效果")
         return RepairResult(destination, built.patch["modified_sha256"], paths["diff"],
-                            paths["verification"], paths["rollback"], len(payloads), True,
-                            profile.runtime_note if isinstance(profile, DiscCheckProfile) else "")
+                            paths["verification"], paths["rollback"], payload_count, True,
+                            runtime_note)

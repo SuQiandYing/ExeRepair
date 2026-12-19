@@ -5,9 +5,98 @@ const getDriveType = kernel.getExportByName('GetDriveTypeA');
 const virtualQuery = new NativeFunction(
   kernel.getExportByName('VirtualQuery'), 'uint32', ['pointer', 'pointer', 'uint32']
 );
+const wideCharToMultiByte = new NativeFunction(
+  kernel.getExportByName('WideCharToMultiByte'), 'int',
+  ['uint32', 'uint32', 'pointer', 'int', 'pointer', 'int', 'pointer', 'pointer']
+);
 const readable = new Set([0x02, 0x04, 0x08, 0x20, 0x40, 0x80]);
+const maxModuleSize = 128 * 1024 * 1024;
 let captured = false;
 let capturedMain = false;
+const installationEvidence = [];
+const registryHookAddresses = new Set();
+const fakeKey = ptr('0x52454732');
+const installDirectory = Process.mainModule.path.replace(/[\\/][^\\/]+$/, '');
+
+function mainReturn(ret) {
+  const main = Process.mainModule;
+  return ret.compare(main.base.add(6)) >= 0 && ret.compare(main.base.add(main.size)) < 0;
+}
+function registryCall(ret, api, wide, value) {
+  if (!mainReturn(ret) || ret.sub(6).readU16() !== 0x15ff) {
+    throw new Error('unsupported installation call');
+  }
+  installationEvidence.push({api, wide, value, return_rva: ret.sub(Process.mainModule.base).toUInt32()});
+}
+function hookRegistry(module) {
+  if (!['advapi32.dll', 'kernelbase.dll'].includes(module.name.toLowerCase())) return;
+  for (const wide of [false, true]) {
+    const suffix = wide ? 'W' : 'A';
+    for (const api of ['RegOpenKeyEx', 'RegQueryValueEx']) {
+      const address = module.findExportByName(api + suffix);
+      if (address === null || registryHookAddresses.has(address.toString())) continue;
+      registryHookAddresses.add(address.toString());
+      Interceptor.attach(address, {
+        onEnter(args) {
+          this.installation = false;
+          if (api === 'RegOpenKeyEx') {
+            if (!mainReturn(this.returnAddress) || args[0].toUInt32() !== 0x80000002) return;
+            const key = wide ? args[1].readUtf16String() : args[1].readCString();
+            if (!key || !key.toLowerCase().startsWith('software\\')) return;
+            this.installation = true;
+            this.out = args[4];
+            this.ret = this.returnAddress;
+          } else {
+            if (!args[0].equals(fakeKey) || !mainReturn(this.returnAddress)) return;
+            const value = wide ? args[1].readUtf16String() : args[1].readCString();
+            if (!['exe_dir', 'dat_dir', 'dat_setup'].includes(value)) {
+              send({event: 'disc_error', message: 'unsupported installation registry value: ' + value});
+              return;
+            }
+            registryCall(this.returnAddress, 'query', wide, value);
+            this.installation = true;
+            this.type = args[3]; this.data = args[4]; this.size = args[5];
+            this.capacity = this.size.isNull() ? 0 : this.size.readU32();
+            const contents = value === 'dat_setup' ? 'full' : installDirectory;
+            if (wide) {
+              this.contents = Memory.allocUtf16String(contents);
+              this.required = (contents.length + 1) * 2;
+            } else {
+              const input = Memory.allocUtf16String(contents);
+              this.required = wideCharToMultiByte(0, 0, input, -1, ptr(0), 0, ptr(0), ptr(0));
+              if (this.required <= 0) throw new Error('installation directory encoding failed');
+              this.contents = Memory.alloc(this.required);
+              if (wideCharToMultiByte(
+                0, 0, input, -1, this.contents, this.required, ptr(0), ptr(0)
+              ) !== this.required) {
+                throw new Error('installation directory encoding failed');
+              }
+            }
+          }
+        },
+        onLeave(result) {
+          if (!this.installation) return;
+          if (api === 'RegOpenKeyEx') {
+            // Restrict discovery to a missing installation key. Existing OS
+            // and application keys retain their normal behavior.
+            if (![2, 3].includes(result.toUInt32())) return;
+            registryCall(this.ret, 'open', wide, '');
+            this.out.writePointer(fakeKey);
+            result.replace(0);
+          } else {
+            if (this.size.isNull()) { result.replace(87); return; }
+            this.size.writeU32(this.required);
+            if (!this.type.isNull()) this.type.writeU32(1);
+            if (this.data.isNull()) { result.replace(0); return; }
+            if (this.capacity < this.required) { result.replace(234); return; }
+            this.data.writeByteArray(this.contents.readByteArray(this.required));
+            result.replace(0);
+          }
+        }
+      });
+    }
+  }
+}
 
 function snapshotExecutableSections(base, size, nt) {
   const sectionCount = nt.add(6).readU16();
@@ -84,7 +173,7 @@ Interceptor.attach(getDriveType, {
       const size = nt.add(0x50).readU32();
       const caller = ret.sub(base).toUInt32();
       if (
-        size < 0x1000 || size > 64 * 1024 * 1024 ||
+        size < 0x1000 || size > maxModuleSize ||
         base.toUInt32() + size > 0x100000000 || caller >= size
       ) return;
       captured = true;
@@ -103,43 +192,59 @@ Interceptor.attach(getDriveType, {
   }
 });
 let messageHooked = false;
-function containsDiscMarker(pointer) {
+function readWindowText(pointer, wide) {
   let text = '';
+  const unit = wide ? 2 : 1;
   for (let index = 0; index < 256; index++) {
-    const value = pointer.add(index).readU8();
+    const value = wide ? pointer.add(index * unit).readU16() : pointer.add(index).readU8();
     if (value === 0) break;
-    text += String.fromCharCode(value).toLowerCase();
+    text += String.fromCharCode(value);
   }
-  return text.indexOf('gamedisc') >= 0;
+  return text;
 }
-Process.attachModuleObserver({
-  onAdded(module) {
-    if (messageHooked || module.name.toLowerCase() !== 'user32.dll') return;
-    messageHooked = true;
-    const messageBoxA = module.getExportByName('MessageBoxA');
-    Interceptor.attach(messageBoxA, {
+function describeText(pointer, wide) {
+  const text = readWindowText(pointer, wide);
+  return {text, lower: text.toLowerCase()};
+}
+function hasDiscMarker(text) {
+  return [
+    'gamedisc', 'game disc', 'disc', 'disk', 'cd-rom', 'japanese', 'japan',
+    'region', 'locale', '日本語', '日本', '地域', 'リージョン', 'ディスク'
+  ].some(marker => text.indexOf(marker) >= 0);
+}
+function hookMessageBoxes(module) {
+  if (messageHooked || module.name.toLowerCase() !== 'user32.dll') return;
+  messageHooked = true;
+  for (const [name, wide] of [['MessageBoxA', false], ['MessageBoxW', true]]) {
+    Interceptor.attach(module.getExportByName(name), {
       onEnter(args) {
-        if (!captured || capturedMain) return;
+        if ((!captured && installationEvidence.length === 0) || capturedMain) return;
         try {
-          if (!containsDiscMarker(args[1])) return;
+          const text = describeText(args[1], wide);
+          const caption = describeText(args[2], wide);
           const main = Process.mainModule;
           const base = main.base;
           const nt = base.add(base.add(0x3c).readU32());
           if (nt.readU32() !== 0x4550 || nt.add(24).readU16() !== 0x10b) return;
           const size = nt.add(0x50).readU32();
-          if (size < 0x1000 || size > 64 * 1024 * 1024) return;
+          if (size < 0x1000 || size > maxModuleSize) return;
           const ret = this.returnAddress;
           if (ret.compare(base.add(6)) < 0 || ret.compare(base.add(size)) >= 0) return;
-          const call = ret.sub(6);
-          // The import may point through a protector thunk; this return
-          // address is observed while the actual MessageBoxA hook is active.
-          if (call.readU16() !== 0x15ff && ret.sub(2).readU16() !== 0xd3ff) return;
+          // Observe only a bounded window around the known failed disc
+          // check. The message text is diagnostic; Japanese builds vary it.
+          const nearby = ret.sub(base).toUInt32() >= 0xc00000 &&
+            ret.sub(base).toUInt32() < 0x10000000;
+          if (!nearby && !hasDiscMarker(text.lower) && !hasDiscMarker(caption.lower)) return;
           capturedMain = true;
           const image = snapshotExecutableSections(base, size, nt);
           send({
             event: 'main_disc_evidence',
             base: base.toString(),
-            return_rva: ret.sub(base).toUInt32()
+            return_rva: ret.sub(base).toUInt32(),
+            api: name,
+            message: text.text,
+            caption: caption.text,
+            installation: installationEvidence
           }, image);
           recv('finish', function () {}).wait();
         } catch (error) {
@@ -148,5 +253,18 @@ Process.attachModuleObserver({
       }
     });
   }
+}
+Process.attachModuleObserver({
+  onAdded(module) {
+    hookMessageBoxes(module);
+    hookRegistry(module);
+  }
 });
+// Frida injection commonly happens after user32 and the registry API DLLs are
+// already loaded. The observer above handles future loads; enumerate the
+// current set as well so both paths install the same hooks.
+for (const module of Process.enumerateModules()) {
+  hookMessageBoxes(module);
+  hookRegistry(module);
+}
 send({event: 'ready'});

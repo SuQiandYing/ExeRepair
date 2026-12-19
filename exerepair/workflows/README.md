@@ -43,6 +43,16 @@
 不启动进程或依赖压缩器。签名、ASLR、字节、范围和节表不符时拒绝构建。
 详见 [光盘检查流程](../../docs/DISC_CHECK_REPAIR.md)。
 
+### 进程代码页兼容
+
+`locale_compat.build_code_page_compatibility(original, locale)` 为普通 x86/x64 EXE
+生成 manifest 兼容副本，返回同一 `BuiltRepair` 契约。资源重建由
+`formats.pe_manifest` 负责；优先扩展现有末尾数据节，否则新增只读 `.compat` 节，
+保持原入口和已有节数据。此入口不识别引擎或运行目标程序。
+通用修复配置中的 `active_code_page` 则由 `disc_repair` 合并到 `.rstate`，
+与安装目录处理共用一次构建和补丁重放。
+参数与 Windows 要求见[进程代码页兼容](../../docs/PROCESS_CODE_PAGE_COMPAT.md)。
+
 ### 安装目录计划
 
 `portable_setup.build_portable_setup(spec, image_base, code_va, module_size)`

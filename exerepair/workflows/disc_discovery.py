@@ -5,7 +5,7 @@ from dataclasses import replace
 import re
 import struct
 
-from ..domain.recovery import DiscCheckProfile, RecoveryError
+from ..domain.recovery import DiscCheckProfile, RecoveryError, StartupRegistryProfile
 from ..formats.enigma import EnigmaFormatError, PEImage
 from .repair import sha256
 
@@ -26,7 +26,9 @@ _MAIN_REGISTER_CHECK_SHORT = re.compile(
 _MAIN_REGISTER_RETRY = re.compile(
     rb"\xe8....\x83\xc4\x08\x84\xc0\x74.", re.DOTALL,
 )
-_MAX_MODULE_SIZE = 64 * 1024 * 1024
+# Large Siglus engine images can exceed 64 MiB after unpacking. Keep runtime
+# snapshots bounded while supporting those PE32 images.
+_MAX_MODULE_SIZE = 128 * 1024 * 1024
 
 
 def discover_disc_candidate(data: bytes) -> DiscCheckProfile:
@@ -102,6 +104,236 @@ def _contains_direct_call(image: bytes, start: int, end: int, target: int) -> bo
         if position + 5 + displacement == target:
             return True
         position += 1
+
+
+def _x86_decoder():
+    try:
+        import capstone
+    except ImportError as error:
+        raise RecoveryError(
+            "主映像检查定位需要 capstone；请安装 exerepair[recovery]"
+        ) from error
+    decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    decoder.detail = True
+    return capstone, decoder
+
+
+def _decode_call_ending_at(
+    image: bytes, runtime_base: int, return_rva: int,
+) -> tuple[int, bytes]:
+    capstone, decoder = _x86_decoder()
+    calls = []
+    for length in range(1, 16):
+        start = return_rva - length
+        if start < 0:
+            continue
+        instruction = next(
+            iter(decoder.disasm(
+                image[start:return_rva], runtime_base + start, count=1,
+            )),
+            None,
+        )
+        if (
+            instruction is not None
+            and instruction.address == runtime_base + start
+            and instruction.size == length
+            and instruction.mnemonic == "call"
+            and instruction.group(capstone.CS_GRP_CALL)
+        ):
+            calls.append((start, image[start:return_rva]))
+    if len(calls) != 1:
+        raise RecoveryError(
+            f"消息框返回地址对应的调用指令不是唯一结果（{len(calls)} 个）"
+        )
+    return calls[0]
+
+
+def bind_startup_registry_evidence(
+    pending: DiscCheckProfile, original: bytes, image: bytes,
+    runtime_base: int, message_return_rva: int, evidence: list[dict],
+    *, active_code_page: str | None = None,
+) -> DiscCheckProfile:
+    """Bind observed Siglus installation A/W calls without disc evidence."""
+    if not pending.requires_runtime_discovery:
+        raise RecoveryError("安装检查需要尚未绑定的候选配置")
+    if not isinstance(evidence,list) or not evidence:
+        raise RecoveryError("安装注册表运行时证据为空")
+    open_calls = set()
+    query_calls = set()
+    directory_values = set()
+    setup_values = set()
+    abis = set()
+    for item in evidence:
+        try:
+            api = item["api"]
+            ret = item["return_rva"]
+            wide = item["wide"]
+            if type(wide) is not bool or type(ret) is not int or not 6 <= ret <= len(image):
+                raise ValueError("invalid ABI or return address")
+            start,guard = _decode_call_ending_at(image,runtime_base,ret)
+            if len(guard) != 6 or guard[:2] != b"\xff\x15":
+                raise ValueError("unsupported registry call")
+            slot = struct.unpack_from("<I",guard,2)[0]-runtime_base
+            if not 0x1000 <= slot <= len(image)-4:
+                raise ValueError("registry slot outside main image")
+            if api == "open":
+                open_calls.add((ret,guard))
+            elif api == "query":
+                value = item["value"]
+                if value in ("exe_dir","dat_dir"):
+                    directory_values.add(value)
+                elif value == "dat_setup":
+                    setup_values.add(value)
+                else:
+                    raise ValueError("unsupported installation value")
+                query_calls.add((ret,guard))
+            else:
+                raise ValueError("unsupported registry API")
+            abis.add(wide)
+        except (KeyError,TypeError,ValueError,struct.error) as error:
+            raise RecoveryError("安装注册表运行时证据格式无效") from error
+    if len(abis) != 1 or not open_calls or not query_calls or not directory_values:
+        raise RecoveryError("安装注册表证据不完整或 A/W ABI 混用")
+    profile = bind_main_disc_evidence(
+        replace(pending, requires_runtime_discovery=False, module_image_size=len(image)),
+        original,image,runtime_base,message_return_rva,
+    )
+    if not profile.region_patch_sites:
+        raise RecoveryError("已观察安装信息查询，但未识别到受支持的语言检查链")
+    return replace(
+        profile,
+        name="discovered-startup-registry-x86",
+        startup_registry=StartupRegistryProfile(
+            wide=abis.pop(), image_size=len(image), open_calls=tuple(sorted(open_calls)),
+            query_calls=tuple(sorted(query_calls)), directory_values=tuple(sorted(directory_values)),
+            setup_values=tuple(sorted(setup_values)),
+        ),
+        active_code_page=active_code_page,
+        runtime_note=(
+            "安装信息由 EXE 所在目录提供，无需写入系统注册表；已识别语言检查；"
+            + (f"已从相邻文本证据识别 {active_code_page} 进程代码页；"
+               if active_code_page else "未发现明确的相邻代码页证据；")
+            + "完整启动另行验证。"
+        ),
+    )
+
+
+def _boolean_call_checks(
+    image: bytes, runtime_base: int, start: int, end: int,
+) -> list[tuple[int, int, int, int, bytes]]:
+    """Find decoded boolean helper checks in an executable PE section."""
+    capstone, decoder = _x86_decoder()
+    decoder.skipdata = True
+    checks = []
+    history = []
+    registers = {"al", "ax", "eax"}
+    for instruction in decoder.disasm(
+        image[start:end], runtime_base + start,
+    ):
+        if instruction.group(capstone.CS_GRP_JUMP) and instruction.mnemonic != "jmp":
+            for sequence_size in (3, 4):
+                sequence = [*history[-(sequence_size - 1):], instruction]
+                if len(sequence) != sequence_size:
+                    continue
+                call, *middle, branch = sequence
+                if not call.group(capstone.CS_GRP_CALL):
+                    continue
+                test = middle[-1]
+                if len(middle) == 2:
+                    cleanup = middle[0]
+                    if not (
+                        cleanup.mnemonic == "add"
+                        and len(cleanup.operands) == 2
+                        and cleanup.operands[0].type == capstone.x86.X86_OP_REG
+                        and cleanup.reg_name(cleanup.operands[0].reg) == "esp"
+                        and cleanup.operands[1].type == capstone.x86.X86_OP_IMM
+                    ):
+                        continue
+                if test.mnemonic in ("test", "or"):
+                    is_boolean_test = (
+                        len(test.operands) == 2
+                        and all(
+                            operand.type == capstone.x86.X86_OP_REG
+                            and test.reg_name(operand.reg) in registers
+                            for operand in test.operands
+                        )
+                        and test.reg_name(test.operands[0].reg)
+                        == test.reg_name(test.operands[1].reg)
+                    )
+                elif test.mnemonic == "cmp":
+                    is_boolean_test = (
+                        len(test.operands) == 2
+                        and test.operands[0].type == capstone.x86.X86_OP_REG
+                        and test.reg_name(test.operands[0].reg) in registers
+                        and test.operands[1].type == capstone.x86.X86_OP_IMM
+                        and test.operands[1].imm == 0
+                    )
+                else:
+                    is_boolean_test = False
+                if (
+                    not is_boolean_test
+                    or not branch.operands
+                    or branch.operands[0].type != capstone.x86.X86_OP_IMM
+                ):
+                    continue
+                branch_rva = branch.address - runtime_base
+                target = branch.operands[0].imm - runtime_base
+                checks.append((
+                    call.address - runtime_base, branch_rva,
+                    branch_rva + branch.size, target, bytes(branch.bytes),
+                ))
+                break
+        history.append(instruction)
+        if len(history) > 4:
+            del history[0]
+    return checks
+
+
+def _find_language_gate(
+    image: bytes, runtime_base: int, call_rva: int,
+    section_start: int, section_end: int,
+) -> tuple[tuple[int, bytes, bytes], ...] | None:
+    # Decode only candidate windows. Disassembling a whole packed image with
+    # Capstone detail enabled needlessly expands tens of MiB into native state.
+    pattern = re.compile(rb"\xe8....\x84\xc0(?:\x0f\x85....|\x75.)", re.DOTALL)
+    checks = {}
+    for match in pattern.finditer(image, section_start, section_end):
+        start,end = match.span()
+        decoded = _boolean_call_checks(image,runtime_base,start,end)
+        if len(decoded) == 1 and decoded[0][0] == start:
+            checks[start] = decoded[0]
+    chains = []
+    for first in checks.values():
+        chain = [first]
+        while chain[-1][3] in checks:
+            following = checks[chain[-1][3]]
+            if following[0] <= chain[-1][1]:
+                break
+            chain.append(following)
+        terminal = chain[-1][3]
+        if (len(chain) >= 2
+                and any(branch_end <= call_rva < target for _,_,branch_end,target,_ in chain)
+                and image[terminal:terminal+2] == b"\xb0\x01"):
+            chains.append(tuple(chain))
+    unique = {tuple(item[1] for item in chain): chain for chain in chains}
+    if not unique:
+        return None
+    longest = max(map(len, unique.values()))
+    winners = [chain for chain in unique.values() if len(chain) == longest]
+    if len(winners) != 1:
+        raise RecoveryError(f"主映像语言检查链不是唯一结果（{len(winners)} 个）")
+    chain = winners[0]
+    patches = []
+    for _call, branch, _branch_end, target, expected in chain:
+        if len(expected) == 2:
+            replacement = b"\xeb" + expected[1:2]
+        elif len(expected) == 6 and expected[:1] == b"\x0f":
+            displacement = target - (branch + 5)
+            replacement = b"\xe9" + struct.pack("<i", displacement) + b"\x90"
+        else:
+            raise RecoveryError("主映像条件跳转编码不受支持")
+        patches.append((branch, expected, replacement))
+    return tuple(patches)
 
 
 def bind_disc_evidence(
@@ -256,13 +488,10 @@ def bind_main_disc_evidence(
         raise RecoveryError("主映像位数、基址或节布局不匹配")
     if not isinstance(message_return_rva, int) or not 6 <= message_return_rva < len(image):
         raise RecoveryError("主映像消息框返回位置无效")
-    call_rva = message_return_rva - 6
-    observed_call = image[call_rva:message_return_rva]
-    register_call = image[message_return_rva - 2:message_return_rva] == b"\xff\xd3"
-    if observed_call[:2] != b"\xff\x15" and not register_call:
-        raise RecoveryError("消息框调用不是受支持的间接调用")
-    if register_call:
-        call_rva = message_return_rva - 2
+    call_rva, observed_call = _decode_call_ending_at(
+        image, runtime_base, message_return_rva,
+    )
+    register_call = observed_call == b"\xff\xd3"
     try:
         section = pe.section_for_rva(call_rva)
     except EnigmaFormatError as error:
@@ -275,10 +504,8 @@ def bind_main_disc_evidence(
         if not prefixes:
             raise RecoveryError("消息框寄存器没有可验证的导入槽")
         iat = struct.unpack("<I", prefixes[-1].group(1))[0]
-    else:
-        iat = struct.unpack_from("<I", observed_call, 2)[0]
-    if not runtime_base <= iat <= runtime_base + len(image) - 4:
-        raise RecoveryError("消息框导入槽不在主映像内")
+        if not runtime_base <= iat <= runtime_base+len(image)-4:
+            raise RecoveryError("消息框导入槽不在主映像内")
     candidates: list[tuple[int, int, bytes, bytes]] = []
     for current_section in pe.sections:
         if not current_section.characteristics & 0x20000000:
@@ -358,6 +585,39 @@ def bind_main_disc_evidence(
     if len(candidates) > 1:
         raise RecoveryError(f"主映像消息检查不是唯一结果（{len(candidates)} 个）")
     if not candidates:
+        language_sites = _find_language_gate(
+            image, runtime_base, call_rva, section.virtual_address,
+            min(len(image), section.virtual_address+max(section.virtual_size,section.raw_size)),
+        )
+        if language_sites:
+            ready_rva, ready, _replacement = language_sites[0]
+            ready_end = ready_rva + len(ready)
+            try:
+                ready_section = original_pe.section_for_rva(ready_rva)
+                for patch_rva, expected, replacement in language_sites:
+                    patch_section = original_pe.section_for_rva(patch_rva)
+                    if (
+                        not patch_section.characteristics & 0x20000000
+                        or patch_rva + len(expected) > original_pe.size_of_image
+                        or patch_rva + len(replacement) > original_pe.size_of_image
+                        or len(expected) != len(replacement)
+                    ):
+                        raise RecoveryError("主映像条件跳转补丁位置无效")
+            except EnigmaFormatError as error:
+                raise RecoveryError("主映像补丁位置不在原始映像节内") from error
+            if (
+                not ready_section.characteristics & 0x20000000
+                or ready_end > len(image)
+                or ready_rva // 0x1000 != (ready_end - 1) // 0x1000
+            ):
+                raise RecoveryError("主映像补丁验证位置无效")
+            return replace(
+                profile,
+                region_ready_rva=ready_rva,
+                region_ready_bytes=ready,
+                region_patch_sites=tuple(language_sites),
+                runtime_note="已定位主映像语言检查；安装信息及完整启动仍需分别验证。",
+            )
         return replace(
             profile,
             runtime_note="未识别到受支持的附加主程序检查；生成结果尚未验证完整启动。",
@@ -371,7 +631,7 @@ def bind_main_disc_evidence(
         not original_section.characteristics & 0x20000000
         or patch_rva + len(replacement) > original_pe.size_of_image
         or guard_rva + len(guard) > original_pe.size_of_image
-        or guard_rva + len(guard) > profile.module_image_size
+        or guard_rva + len(guard) > len(image)
         or (profile.image_base + guard_rva) // 0x1000
         != (profile.image_base + guard_rva + len(guard) - 1) // 0x1000
     ):
