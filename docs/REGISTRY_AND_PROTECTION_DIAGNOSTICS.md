@@ -14,7 +14,7 @@ API 和错误码，不记录键值。遇到缺失键时，错误信息会明确�
 例如，若报告中出现：
 
 \`\`\`text
-Software\\PlayDRM\\anim\\musuko_mama2
+Software\\PlayDRM\\<vendor>\\<product>
 \`\`\`
 
 说明目标运行时确实查找了这个键。必须从目标程序的原始授权环境恢复对应的安装或
