@@ -2,6 +2,7 @@
 
 let configuredSections = [];
 let hooked = new Set();
+let hookedRegistryModules = new Set();
 const main = Process.mainModule;
 
 function readString(rva) {
@@ -17,6 +18,44 @@ function hexBytes(address, length) {
   return Array.from(new Uint8Array(buffer))
     .map(value => value.toString(16).padStart(2, '0'))
     .join('');
+}
+
+function registryText(pointer, wide) {
+  try {
+    return wide ? pointer.readUtf16String() : pointer.readCString();
+  } catch (_) {
+    return null;
+  }
+}
+
+function hookRegistry(module) {
+  if (!module || !/^advapi32(?:\.dll)?$/i.test(module.name)) return;
+  const identity = module.base.toString();
+  if (hookedRegistryModules.has(identity)) return;
+  hookedRegistryModules.add(identity);
+
+  for (const name of ['RegOpenKeyExA', 'RegOpenKeyExW']) {
+    const address = module.findExportByName(name);
+    if (!address) continue;
+    const wide = name.endsWith('W');
+    Interceptor.attach(address, {
+      onEnter(args) {
+        this.subkey = registryText(args[1], wide);
+      },
+      onLeave(result) {
+        const subkey = this.subkey;
+        if (!subkey || result.toUInt32() === 0) return;
+        const normalized = subkey.toLowerCase();
+        if (!/(playdrm|enigma protector)/.test(normalized)) return;
+        send({
+          event: 'registry_lookup',
+          api: name,
+          subkey,
+          status: result.toUInt32()
+        });
+      }
+    });
+  }
 }
 
 function locateCandidates() {
@@ -63,6 +102,7 @@ function locateCandidates() {
 }
 
 function hookExecuteAPI(module) {
+  hookRegistry(module);
   if (module.name.toLowerCase() !== 'plugin.dll' || hooked.has(module.base.toString())) {
     return;
   }

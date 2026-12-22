@@ -13,6 +13,7 @@
 | [NATIVE_CALL_REPAIR.md](NATIVE_CALL_REPAIR.md) | 调用保护检查、跳板、重定位与容器重建 |
 | [DISC_CHECK_REPAIR.md](DISC_CHECK_REPAIR.md) | 光盘与安装目录兼容、Unicode 字符串契约、保护及验证边界 |
 | [PROCESS_CODE_PAGE_COMPAT.md](PROCESS_CODE_PAGE_COMPAT.md) | 独立代码页模式、普通修复自动识别、manifest 布局与 Windows 版本要求 |
+| [REGISTRY_AND_PROTECTION_DIAGNOSTICS.md](REGISTRY_AND_PROTECTION_DIAGNOSTICS.md) | 注册表缺失、代码页兼容与保护程序授权的诊断边界 |
 | [REPAIR_WORKFLOWS.md](REPAIR_WORKFLOWS.md) | 流程选择、参数契约与验证步骤 |
 | [ENIGMA_PE32_1_31_COMPAT.md](ENIGMA_PE32_1_31_COMPAT.md) | PE32 Enigma 1.31 动态基址配置的运行时捕获、载荷恢复和验证边界 |
 

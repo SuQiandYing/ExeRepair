@@ -15,6 +15,26 @@ from exerepair.workflows.profiles import NATIVE_CALL_X86_V1, identify_profile
 from exerepair.workflows.repair import sha256
 
 
+def test_registry_failure_detail_reports_missing_keys_without_values():
+    detail = runtime._registry_failure_detail([
+        {"event": "registry_lookup", "subkey": r"Software\PlayDRM\anim\demo", "status": 2},
+        {"event": "registry_lookup", "subkey": r"Software\Enigma Protector\demo", "status": 3},
+        {"event": "registry_lookup", "subkey": r"Software\PlayDRM\anim\demo", "status": 2},
+        {"event": "registry_lookup", "subkey": r"Software\PlayDRM\anim\ok", "status": 0},
+    ])
+    assert r"Software\PlayDRM\anim\demo" in detail
+    assert r"Software\Enigma Protector\demo" in detail
+    assert "代码页" in detail
+    assert "键值" not in detail
+
+
+def test_registry_failure_detail_ignores_successful_and_unrelated_lookups():
+    assert runtime._registry_failure_detail([
+        {"event": "registry_lookup", "subkey": r"Software\PlayDRM\anim\ok", "status": 0},
+        {"event": "other", "subkey": r"Software\PlayDRM\anim\missing", "status": 2},
+    ]) == ""
+
+
 # Optional developer fixture.  Keep machine-specific locations out of the
 # source tree; callers can point at a local sample through an environment
 # variable when they have the matching authorized fixture.

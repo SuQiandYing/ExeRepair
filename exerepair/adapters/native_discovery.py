@@ -81,6 +81,32 @@ def _registration_dialog_visible(pid: int) -> bool:
     return found
 
 
+def _registry_failure_detail(events: list[dict]) -> str:
+    """Explain missing protection keys without exposing registry values."""
+    missing: list[str] = []
+    for event in events:
+        if event.get("event") != "registry_lookup":
+            continue
+        try:
+            status = int(event.get("status"))
+        except (TypeError, ValueError):
+            continue
+        if status not in (2, 3):  # ERROR_FILE_NOT_FOUND / ERROR_PATH_NOT_FOUND
+            continue
+        subkey = event.get("subkey")
+        if isinstance(subkey, str) and subkey not in missing:
+            missing.append(subkey)
+    if not missing:
+        return ""
+    shown = ", ".join(missing[:3])
+    if len(missing) > 3:
+        shown += f" 等 {len(missing)} 个键"
+    return (
+        f"；运行时发现缺失注册表键：{shown}；这属于保护程序授权/安装状态，"
+        "不是进程代码页问题，工具不会用其他程序的键伪造授权"
+    )
+
+
 def discover_native_runtime(
     source: Path,
     data: bytes,
@@ -186,6 +212,7 @@ def discover_native_runtime(
                 detail = f"；候选数量轨迹={counts[-5:]}" if counts else ""
                 if errors:
                     detail += f"；{errors[0]}"
+                detail += _registry_failure_detail(events)
                 if _registration_dialog_visible(pid):
                     detail += (
                         "；临时进程的 Enigma 注册窗口仍在显示，"

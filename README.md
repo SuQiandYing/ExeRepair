@@ -20,6 +20,10 @@ python main.py TARGET.exe -o OUTPUT.exe
 `TARGET.exe` 是要处理的程序，`OUTPUT.exe` 是新生成的副本，需替换为实际路径。
 首次运行会按需准备项目本地依赖，详情见[源码运行与依赖](#源码运行与依赖)。
 
+代码页兼容只处理进程 manifest 与 ANSI 文本解码。它不会生成保护程序的授权注册表
+键；运行时探针若发现缺失的 PlayDRM/Enigma 键，会在报告中明确指出安装或授权状态。
+相关判断和验证边界见[注册表、代码页与保护程序诊断](docs/REGISTRY_AND_PROTECTION_DIAGNOSTICS.md)。
+
 ## 功能概览
 
 | 功能 | 输入 | 处理方式 | 输出 |
